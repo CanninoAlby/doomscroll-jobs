@@ -8,6 +8,7 @@ Configurable Threads job-scraping, dual-scoring, and outreach review console bui
 - **Two Isolated Workflows** (`dataset = 'search' | 'accounts'`):
   - **Search / Tags:** scrapes keyword queries and tag feeds, skips `Replying to @...` fragments and cold-pitch replies.
   - **Curated Accounts:** separate tab with isolated KPIs, run history, deduplication, and `digests/digest-accounts-latest.*`. Includes **Find Hiring Accounts** (uses Threads' `Profiles` tab `&filter=profiles`, scoped to the center column to skip your own sidebar profile and right-sidebar `Follow suggestions`, checking follower floor, hiring keywords, and job-post ratio) and **Fetch Job Posts** (always expands full `1/N → 2/N` self-reply chains and captures attached poster image URLs).
+  - **Pinned & Applied Tracker:** 3rd top-bar tab (`GET /api/tracker`) combining both datasets into two side-by-side columns (**Pinned** | **Applied**), always keeping tracked leads even if later marked `excluded` by Rescore, with live count badge, search (including notes), dataset filter, sort, draft/notes indicators, and inline quick actions.
 - **Incremental Scraping** (`src/scraper/scroll-guard.ts`):
   - **Since newest saved post** uses each source/account's `MAX(posted_at)` in SQLite minus a `12h` safety overlap (falls back to `lookbackDays`, default `30`, or uncheck for a full sweep).
   - Stops cleanly on consecutive old posts, consecutive already-in-DB posts, dry-spell after last accepted post (Search / Tags), accepted cap, and empty-feed safety checks.

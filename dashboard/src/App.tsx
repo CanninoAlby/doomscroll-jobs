@@ -6,6 +6,7 @@ import {
   Download,
   KeyRound,
   Loader2,
+  Pin,
   Play,
   RefreshCw,
   Search,
@@ -19,6 +20,7 @@ import {
   fetchLeads,
   fetchRuns,
   fetchStats,
+  fetchTracker,
   triggerClassify,
   triggerDigest,
   triggerFixLogin,
@@ -30,6 +32,7 @@ import { LeadTable } from './components/LeadTable.tsx';
 import { ScrapeModal } from './components/ScrapeModal.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Sparkline } from './components/Sparkline.tsx';
+import { TrackerView } from './components/TrackerView.tsx';
 import type {
   ClassifySnapshot,
   DatasetKind,
@@ -43,6 +46,19 @@ import type {
 } from './types.ts';
 
 const UI_STATE_KEY = 'thread-scrapper:ui-state:v1';
+const ACTIVE_VIEW_KEY = 'thread-scrapper:active-view:v1';
+
+type ActiveView = 'search' | 'accounts' | 'tracker';
+
+function loadActiveView(): ActiveView {
+  try {
+    const val = window.localStorage.getItem(ACTIVE_VIEW_KEY);
+    if (val === 'tracker' || val === 'accounts' || val === 'search') return val;
+  } catch {
+    // ignore storage errors
+  }
+  return 'search';
+}
 
 const INITIAL_FILTERS: LeadFilters = {
   dataset: 'search',
@@ -107,6 +123,7 @@ const INITIAL_SNAPSHOT: ScrapeSnapshot = {
 };
 
 export default function App() {
+  const [activeView, setActiveView] = useState<ActiveView>(loadActiveView);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
     () => Boolean(loadUiState().sidebarCollapsed)
   );
@@ -115,6 +132,12 @@ export default function App() {
     ...(loadUiState().filters ?? {}),
   }));
   const [leads, setLeads] = useState<LeadRecord[]>([]);
+  const [trackerPinned, setTrackerPinned] = useState<LeadRecord[]>([]);
+  const [trackerApplied, setTrackerApplied] = useState<LeadRecord[]>([]);
+  const [trackerTotalCount, setTrackerTotalCount] = useState(0);
+  const [trackerDatasetFilter, setTrackerDatasetFilter] = useState<DatasetKind | 'all'>('all');
+  const [trackerSearch, setTrackerSearch] = useState('');
+  const [trackerSortBy, setTrackerSortBy] = useState<'pinScore' | 'cvScore' | 'postedAt' | 'lastSeenAt'>('pinScore');
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [runs, setRuns] = useState<RunRecord[]>([]);
   const [selectedLead, setSelectedLead] = useState<LeadRecord | null>(null);
@@ -137,37 +160,78 @@ export default function App() {
     setTimeout(() => setToast(null), 3000);
   };
 
+  const refreshTracker = useCallback(async () => {
+    try {
+      const [filtered, unfiltered] = await Promise.all([
+        fetchTracker({
+          dataset: trackerDatasetFilter,
+          search: trackerSearch,
+          sortBy: trackerSortBy,
+          sortDir: 'desc',
+        }),
+        fetchTracker({ dataset: 'all' }),
+      ]);
+      setTrackerPinned(filtered.pinned);
+      setTrackerApplied(filtered.applied);
+      setTrackerTotalCount(unfiltered.pinned.length + unfiltered.applied.length);
+      if (activeView === 'tracker') {
+        const allItems = [...filtered.pinned, ...filtered.applied];
+        setSelectedLead((prev) => (prev ? allItems.find((l) => l.id === prev.id) ?? null : null));
+      }
+    } catch (err) {
+      showToast(`Tracker error: ${(err as Error).message}`);
+    }
+  }, [trackerDatasetFilter, trackerSearch, trackerSortBy, activeView]);
+
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [leadsData, statsData, runsData] = await Promise.all([
+      const [leadsData, statsData, runsData, trackerData] = await Promise.all([
         fetchLeads(filters),
         fetchStats(filters),
         fetchRuns(filters.dataset),
+        fetchTracker({ dataset: 'all' }),
       ]);
       setLeads(leadsData);
       setStats(statsData);
       setRuns(runsData);
-      setSelectedLead((prev) => {
-        if (prev) return leadsData.find((l) => l.id === prev.id) ?? null;
-        const restoreId = persistedSelectedIdRef.current;
-        if (restoreId !== null) {
-          persistedSelectedIdRef.current = null;
-          return leadsData.find((l) => l.id === restoreId) ?? null;
-        }
-        return null;
-      });
+      setTrackerTotalCount(trackerData.pinned.length + trackerData.applied.length);
+      if (activeView !== 'tracker') {
+        setSelectedLead((prev) => {
+          if (prev) return leadsData.find((l) => l.id === prev.id) ?? null;
+          const restoreId = persistedSelectedIdRef.current;
+          if (restoreId !== null) {
+            persistedSelectedIdRef.current = null;
+            return leadsData.find((l) => l.id === restoreId) ?? null;
+          }
+          return null;
+        });
+      }
     } catch (err) {
       showToast(`Error: ${(err as Error).message}`);
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters, activeView]);
 
   useEffect(() => {
-    refreshRef.current = refresh;
+    refreshRef.current = activeView === 'tracker' ? refreshTracker : refresh;
     void refresh();
-  }, [refresh]);
+  }, [refresh, activeView, refreshTracker]);
+
+  useEffect(() => {
+    if (activeView === 'tracker') {
+      void refreshTracker();
+    }
+  }, [activeView, refreshTracker]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(ACTIVE_VIEW_KEY, activeView);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeView]);
 
   useEffect(() => {
     saveUiState({
@@ -232,7 +296,8 @@ export default function App() {
   };
 
   const handleDatasetChange = (dataset: DatasetKind) => {
-    if (dataset === filters.dataset) return;
+    setActiveView(dataset);
+    if (dataset === filters.dataset && activeView !== 'tracker') return;
     setSelectedLead(null);
     setFilters((prev) => ({
       ...prev,
@@ -242,6 +307,12 @@ export default function App() {
       runId: 'all',
       runMode: 'any',
     }));
+  };
+
+  const handleOpenTracker = () => {
+    if (activeView === 'tracker') return;
+    setSelectedLead(null);
+    setActiveView('tracker');
   };
 
   const handleSort = (col: LeadFilters['sortBy']) => {
@@ -254,23 +325,38 @@ export default function App() {
 
   const handleLeadChanged = (updated: LeadRecord) => {
     setLeads((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+    setTrackerPinned((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+    setTrackerApplied((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
     setSelectedLead((prev) => (prev?.id === updated.id ? updated : prev));
   };
 
   const handleUpdateLead = async (id: number, status: LeadStatus, notes?: string) => {
     try {
       const updated = await updateLead(id, status, notes);
-      const leavesQueue = filters.status !== 'all' && updated.status !== filters.status;
-      setLeads((prev) =>
-        leavesQueue
-          ? prev.filter((l) => l.id !== id)
-          : prev.map((l) => (l.id === id ? updated : l))
-      );
-      if (selectedLead?.id === id) {
-        setSelectedLead(leavesQueue ? null : updated);
+      if (activeView === 'tracker') {
+        await refreshTracker();
+        if (selectedLead?.id === id) {
+          setSelectedLead(
+            updated.status === 'pinned' || updated.status === 'applied' ? updated : null
+          );
+        }
+      } else {
+        const leavesQueue = filters.status !== 'all' && updated.status !== filters.status;
+        setLeads((prev) =>
+          leavesQueue
+            ? prev.filter((l) => l.id !== id)
+            : prev.map((l) => (l.id === id ? updated : l))
+        );
+        if (selectedLead?.id === id) {
+          setSelectedLead(leavesQueue ? null : updated);
+        }
+        const [nextStats, trackerData] = await Promise.all([
+          fetchStats(filters),
+          fetchTracker({ dataset: 'all' }),
+        ]);
+        setStats(nextStats);
+        setTrackerTotalCount(trackerData.pinned.length + trackerData.applied.length);
       }
-      const nextStats = await fetchStats(filters);
-      setStats(nextStats);
       showToast(`Lead #${id} marked ${status}`);
     } catch (err) {
       showToast(`Update failed: ${(err as Error).message}`);
@@ -361,7 +447,7 @@ export default function App() {
               type="button"
               onClick={() => handleDatasetChange('search')}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors ${
-                filters.dataset === 'search'
+                activeView === 'search'
                   ? 'bg-sky-600 text-white font-medium'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
@@ -372,12 +458,32 @@ export default function App() {
               type="button"
               onClick={() => handleDatasetChange('accounts')}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors ${
-                filters.dataset === 'accounts'
+                activeView === 'accounts'
                   ? 'bg-violet-600 text-white font-medium'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
               <Users className="w-3.5 h-3.5" /> Curated Accounts
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenTracker}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors ${
+                activeView === 'tracker'
+                  ? 'bg-emerald-600 text-white font-medium'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Pin className="w-3.5 h-3.5" /> Pinned &amp; Applied
+              <span
+                className={`px-1.5 py-0 rounded-full text-[10px] font-semibold tabular-nums ${
+                  activeView === 'tracker'
+                    ? 'bg-emerald-950/50 text-emerald-100'
+                    : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                {trackerTotalCount}
+              </span>
             </button>
           </div>
         </div>
@@ -453,7 +559,7 @@ export default function App() {
             <Download className="w-3.5 h-3.5" /> Export Digest
           </button>
           <button
-            onClick={() => void refresh()}
+            onClick={() => void (activeView === 'tracker' ? refreshTracker() : refresh())}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-sky-600 text-white hover:bg-sky-500 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
@@ -461,7 +567,8 @@ export default function App() {
         </div>
       </header>
 
-      {/* High-density KPI + Sparkline Strip */}
+      {/* High-density KPI + Sparkline Strip (hidden on Pinned & Applied tracker screen) */}
+      {activeView !== 'tracker' && (
       <div className="shrink-0 border-b border-slate-800 bg-slate-950 px-4 py-2 grid grid-cols-6 gap-3 text-xs">
         <div className="rounded border border-slate-800 bg-slate-900/70 px-3 py-1.5">
           <div className="text-[10px] uppercase tracking-wider text-slate-500">Active Leads</div>
@@ -506,6 +613,7 @@ export default function App() {
           <Sparkline values={passedSeries} color="#10b981" />
         </div>
       </div>
+      )}
 
       {/* Classify LLM Live Progress Bar */}
       {showClassifyBar && classifySnap && (
@@ -617,25 +725,43 @@ export default function App() {
 
       {/* Main Split Workspace */}
       <div className="flex-1 flex min-h-0">
-        <Sidebar
-          collapsed={sidebarCollapsed}
-          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
-          filters={filters}
-          onChange={handleFilterChange}
-          stats={stats}
-          runs={runs}
-        />
+        {activeView === 'tracker' ? (
+          <TrackerView
+            pinned={trackerPinned}
+            applied={trackerApplied}
+            selectedId={selectedLead?.id ?? null}
+            datasetFilter={trackerDatasetFilter}
+            search={trackerSearch}
+            sortBy={trackerSortBy}
+            onDatasetFilterChange={setTrackerDatasetFilter}
+            onSearchChange={setTrackerSearch}
+            onSortChange={setTrackerSortBy}
+            onSelect={setSelectedLead}
+            onQuickStatus={(id, status) => void handleUpdateLead(id, status)}
+          />
+        ) : (
+          <>
+            <Sidebar
+              collapsed={sidebarCollapsed}
+              onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+              filters={filters}
+              onChange={handleFilterChange}
+              stats={stats}
+              runs={runs}
+            />
 
-        <LeadTable
-          leads={leads}
-          selectedId={selectedLead?.id ?? null}
-          highlightRunId={highlightRunId}
-          onSelect={setSelectedLead}
-          onQuickStatus={(id, status) => void handleUpdateLead(id, status)}
-          sortBy={filters.sortBy}
-          sortDir={filters.sortDir}
-          onSort={handleSort}
-        />
+            <LeadTable
+              leads={leads}
+              selectedId={selectedLead?.id ?? null}
+              highlightRunId={highlightRunId}
+              onSelect={setSelectedLead}
+              onQuickStatus={(id, status) => void handleUpdateLead(id, status)}
+              sortBy={filters.sortBy}
+              sortDir={filters.sortDir}
+              onSort={handleSort}
+            />
+          </>
+        )}
 
         <LeadDrawer
           lead={selectedLead}

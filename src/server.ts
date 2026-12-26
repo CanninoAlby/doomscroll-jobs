@@ -154,6 +154,20 @@ export function startDashboardServer(
         return sendJson(res, 200, { leads });
       }
 
+      if (pathname === '/api/tracker' && req.method === 'GET') {
+        const dsParam = reqUrl.searchParams.get('dataset') ?? 'all';
+        const dataset: DatasetKind | 'all' =
+          dsParam === 'search' || dsParam === 'accounts' ? dsParam : 'all';
+        const search = reqUrl.searchParams.get('search') ?? undefined;
+        const sortBy = (reqUrl.searchParams.get('sortBy') ?? 'pinScore') as
+          | 'pinScore'
+          | 'cvScore'
+          | 'postedAt'
+          | 'lastSeenAt';
+        const sortDir = (reqUrl.searchParams.get('sortDir') ?? 'desc') as 'asc' | 'desc';
+        return sendJson(res, 200, db.listTrackerLeads({ dataset, search, sortBy, sortDir }));
+      }
+
       const leadIdMatch = pathname.match(/^\/api\/leads\/(\d+)$/);
       if (leadIdMatch?.[1]) {
         const id = Number(leadIdMatch[1]);

@@ -63,6 +63,21 @@ export async function fetchLeadDetail(id: number): Promise<{
   return jsonFetch(`/api/leads/${id}`);
 }
 
+export async function fetchTracker(options: {
+  dataset?: DatasetKind | 'all';
+  search?: string;
+  sortBy?: 'pinScore' | 'cvScore' | 'postedAt' | 'lastSeenAt';
+  sortDir?: 'asc' | 'desc';
+} = {}): Promise<{ pinned: LeadRecord[]; applied: LeadRecord[] }> {
+  const params = new URLSearchParams();
+  if (options.dataset) params.set('dataset', options.dataset);
+  if (options.search?.trim()) params.set('search', options.search.trim());
+  if (options.sortBy) params.set('sortBy', options.sortBy);
+  if (options.sortDir) params.set('sortDir', options.sortDir);
+  const qs = params.toString();
+  return jsonFetch(`/api/tracker${qs ? `?${qs}` : ''}`);
+}
+
 export async function fetchStats(filters?: LeadFilters): Promise<StatsResponse> {
   const qs = filters ? `?${buildFilterParams(filters).toString()}` : '';
   return jsonFetch<StatsResponse>(`/api/stats${qs}`);

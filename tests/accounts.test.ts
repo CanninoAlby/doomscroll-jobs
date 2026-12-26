@@ -562,4 +562,50 @@ describe('Curated accounts parser & discovery criteria', () => {
     assert.equal(pm.skills.length, 0);
     assert.ok(dotnet.score > android.score && android.score > pm.score);
   });
+
+  it('lists pinned and applied leads across both datasets including excluded rows', () => {
+    const db = new LeadDatabase(':memory:');
+    const sRun = db.startRun('search');
+    const aRun = db.startRun('accounts');
+
+    const make = (url: string, dataset: 'search' | 'accounts', text: string) => ({
+      url,
+      author: 'tester',
+      text,
+      threadParts: [] as string[],
+      links: [] as string[],
+      mediaUrls: [] as string[],
+      tag: 'loker',
+      postedAt: '2026-12-25T00:00:00.000Z',
+      sourceId: dataset === 'search' ? 'search-1' : 'account-tester',
+      dataset,
+    });
+
+    const pSearch = make('https://www.threads.com/@t/post/P1', 'search', 'Hiring Backend Developer Node.js Remote');
+    const pAcc = make('https://www.threads.com/@t/post/P2', 'accounts', 'Hiring Full Stack Engineer React Jakarta');
+    const pNew = make('https://www.threads.com/@t/post/P3', 'search', 'Hiring DevOps Engineer AWS Remote');
+    const pExcludedPinned = make('https://www.threads.com/@t/post/P4', 'accounts', 'Hiring Sales Executive Jakarta');
+
+    const id1 = db.upsertLead(pSearch, evaluatePost(pSearch, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: sRun }).id;
+    const id2 = db.upsertLead(pAcc, evaluatePost(pAcc, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: aRun }).id;
+    db.upsertLead(pNew, evaluatePost(pNew, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: sRun });
+    const id4 = db.upsertLead(pExcludedPinned, evaluatePost(pExcludedPinned, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: aRun }).id;
+
+    db.updateLeadStatus(id1, 'applied', 'Sent email on Dec 26');
+    db.updateLeadStatus(id2, 'pinned');
+    db.updateLeadStatus(id4, 'pinned');
+
+    const all = db.listTrackerLeads();
+    assert.equal(all.applied.length, 1);
+    assert.equal(all.pinned.length, 2); // includes excluded id4!
+    assert.ok(all.pinned.some((l) => l.id === id4 && l.excluded === true));
+
+    const onlySearch = db.listTrackerLeads({ dataset: 'search' });
+    assert.equal(onlySearch.applied.length, 1);
+    assert.equal(onlySearch.pinned.length, 0);
+
+    const searchNotes = db.listTrackerLeads({ search: 'Sent email' });
+    assert.equal(searchNotes.applied.length, 1);
+    assert.equal(searchNotes.pinned.length, 0);
+  });
 });

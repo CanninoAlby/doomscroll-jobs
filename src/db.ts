@@ -846,6 +846,50 @@ export class LeadDatabase {
     return rows.map(mapLeadRow);
   }
 
+  /**
+   * Returns all user-tracked leads (`pinned` and `applied`) across one or both datasets,
+   * always including leads that were later marked `excluded` by Rescore.
+   */
+  listTrackerLeads(options: {
+    dataset?: DatasetKind | 'all';
+    search?: string;
+    sortBy?: 'pinScore' | 'cvScore' | 'postedAt' | 'lastSeenAt';
+    sortDir?: 'asc' | 'desc';
+  } = {}): { pinned: LeadRecord[]; applied: LeadRecord[] } {
+    const where: string[] = ["status IN ('pinned', 'applied')"];
+    const params: Array<string | number> = [];
+
+    if (options.dataset && options.dataset !== 'all') {
+      where.push('dataset = ?');
+      params.push(options.dataset);
+    }
+    if (options.search && options.search.trim().length > 0) {
+      const like = `%${options.search.trim()}%`;
+      where.push(
+        '(raw_text LIKE ? OR author LIKE ? OR roles_json LIKE ? OR location LIKE ? OR core_skills_json LIKE ? OR company_text LIKE ? OR notes LIKE ? OR COALESCE(tag, \'\') LIKE ?)'
+      );
+      params.push(like, like, like, like, like, like, like, like);
+    }
+
+    const sortColumnMap: Record<'pinScore' | 'cvScore' | 'postedAt' | 'lastSeenAt', string> = {
+      pinScore: 'pin_score',
+      cvScore: 'cv_score',
+      postedAt: 'COALESCE(posted_at, last_seen_at)',
+      lastSeenAt: 'last_seen_at',
+    };
+    const sortExpr = sortColumnMap[options.sortBy ?? 'pinScore'];
+    const sortDir = options.sortDir === 'asc' ? 'ASC' : 'DESC';
+
+    const rows = this.db
+      .prepare(`SELECT * FROM leads WHERE ${where.join(' AND ')} ORDER BY ${sortExpr} ${sortDir}, cv_score DESC, id DESC`)
+      .all(...params) as unknown as RawLeadRow[];
+    const mapped = rows.map(mapLeadRow);
+    return {
+      pinned: mapped.filter((l) => l.status === 'pinned'),
+      applied: mapped.filter((l) => l.status === 'applied'),
+    };
+  }
+
   updateLeadStatus(id: number, status: LeadStatus, notes?: string): LeadRecord | null {
     if (notes !== undefined) {
       const stmt = this.db.prepare('UPDATE leads SET status = ?, notes = ? WHERE id = ?');
