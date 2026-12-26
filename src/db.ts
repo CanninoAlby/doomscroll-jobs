@@ -809,9 +809,9 @@ export class LeadDatabase {
     if (query.search && query.search.trim().length > 0) {
       const like = `%${query.search.trim()}%`;
       where.push(
-        '(raw_text LIKE ? OR author LIKE ? OR roles_json LIKE ? OR location LIKE ? OR core_skills_json LIKE ? OR company_text LIKE ? OR COALESCE(tag, \'\') LIKE ? OR source_ids_json LIKE ?)'
+        '(raw_text LIKE ? OR thread_parts_json LIKE ? OR COALESCE(llm_summary, \'\') LIKE ? OR author LIKE ? OR roles_json LIKE ? OR location LIKE ? OR core_skills_json LIKE ? OR company_text LIKE ? OR COALESCE(tag, \'\') LIKE ? OR source_ids_json LIKE ?)'
       );
-      params.push(like, like, like, like, like, like, like, like);
+      params.push(like, like, like, like, like, like, like, like, like, like);
     }
 
     return {
@@ -866,9 +866,9 @@ export class LeadDatabase {
     if (options.search && options.search.trim().length > 0) {
       const like = `%${options.search.trim()}%`;
       where.push(
-        '(raw_text LIKE ? OR author LIKE ? OR roles_json LIKE ? OR location LIKE ? OR core_skills_json LIKE ? OR company_text LIKE ? OR notes LIKE ? OR COALESCE(tag, \'\') LIKE ?)'
+        '(raw_text LIKE ? OR thread_parts_json LIKE ? OR COALESCE(llm_summary, \'\') LIKE ? OR author LIKE ? OR roles_json LIKE ? OR location LIKE ? OR core_skills_json LIKE ? OR company_text LIKE ? OR notes LIKE ? OR COALESCE(tag, \'\') LIKE ?)'
       );
-      params.push(like, like, like, like, like, like, like, like);
+      params.push(like, like, like, like, like, like, like, like, like, like);
     }
 
     const sortColumnMap: Record<'pinScore' | 'cvScore' | 'postedAt' | 'lastSeenAt', string> = {

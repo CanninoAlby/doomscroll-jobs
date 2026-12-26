@@ -607,5 +607,15 @@ describe('Curated accounts parser & discovery criteria', () => {
     const searchNotes = db.listTrackerLeads({ search: 'Sent email' });
     assert.equal(searchNotes.applied.length, 1);
     assert.equal(searchNotes.pinned.length, 0);
+
+    // Searching text present only inside thread reply parts (2/N) must match both listLeads and listTrackerLeads
+    const pMulti = {
+      ...make('https://www.threads.com/@t/post/P5', 'accounts', 'We are hiring! See details in next reply 1/2'),
+      threadParts: ['Special keyword: RustWebAssembly role in Surabaya, send CV to rust@example.com 2/2'],
+    };
+    const id5 = db.upsertLead(pMulti, evaluatePost(pMulti, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: aRun }).id;
+    db.updateLeadStatus(id5, 'pinned');
+    assert.equal(db.listLeads({ dataset: 'accounts', search: 'RustWebAssembly' }).length, 1);
+    assert.equal(db.listTrackerLeads({ search: 'RustWebAssembly' }).pinned.length, 1);
   });
 });
