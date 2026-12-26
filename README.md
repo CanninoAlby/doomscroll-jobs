@@ -2,7 +2,7 @@
 
 Configurable Threads job-scraping, dual-scoring, and outreach review console built with Node.js (`node:sqlite`), Playwright, React, Vite, and Tailwind CSS.
 
-> **Privacy Note**: Personal configs (`config/{accounts,profile,scoring,sources}.json`, `config/*.local.json`), SQLite databases (`data/`), browser sessions, logs, digests, and `.env` are all gitignored. Tracked templates live in `config/*.example.json`.
+> **Privacy Note**: Personal configs (`config/{accounts,profile,scoring,sources}.json`, `config/*.local.json`), SQLite databases (`data/`), browser sessions, logs, digests, and `.env` are all gitignored. Tracked templates live in `config/*.example.json`. See [USAGE.md](USAGE.md) for a step-by-step user guide.
 
 ## Features
 - **In-App Scraping & Live Progress** (`src/scraper/job-manager.ts`, `ScrapeModal.tsx`)
