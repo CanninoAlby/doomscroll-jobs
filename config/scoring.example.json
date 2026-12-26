@@ -1,0 +1,161 @@
+{
+  "thresholds": {
+    "minPassPinScore": 45,
+    "highPriorityPinScore": 70,
+    "minPassCvScore": 25
+  },
+  "pinWeights": {
+    "hiringIntent": 24,
+    "roleMatch": 28,
+    "fullStackWebBoost": 12,
+    "locationOrRemote": 16,
+    "applyChannel": 10,
+    "structuredDetails": 6,
+    "preferredTag": 4,
+    "nonDevRolePenalty": -12
+  },
+  "cvWeights": {
+    "remoteBonus": 24,
+    "homeOrEastJavaBonus": 32,
+    "domesticIndonesiaBonus": 10,
+    "coreSkillPerHit": 9,
+    "coreSkillCap": 42,
+    "secondarySkillPerHit": 5,
+    "secondarySkillCap": 14,
+    "roleAffinityFullStackBackend": 14,
+    "roleAffinityOtherDev": 7,
+    "experienceFitBonus": 8,
+    "gpaClearBonus": 4,
+    "englishRemoteBonus": 6
+  },
+  "hiringIntentPatterns": [
+    "\\bwe(?:'|’)?re\\s+hiring\\b",
+    "\\bwe\\s+are\\s+hiring\\b",
+    "\\bhiring\\s+tech\\b",
+    "\\bhiring\\s+now\\b",
+    "\\burgent\\s+hiring\\b",
+    "\\blooking\\s+for\\b.{0,40}\\b(?:developer|engineer|talent|talents|programmer|devops|qa|tester)\\b",
+    "\\bopen\\s+(?:position|role|vacancy|recruitment)\\b",
+    "\\bjoin\\s+our\\s+(?:team|tech|engineering)\\b",
+    "\\b(?:lowongan|loker)\\s*(?:it|tech|programmer|developer|engineer)?\\b",
+    "\\bdibutuhkan\\b.{0,40}\\b(?:developer|programmer|engineer|devops|qa|it)\\b",
+    "#hiring\\b",
+    "#lokerit\\b",
+    "#loker\\b",
+    "\\bhiring\\b"
+  ],
+  "negativeHardExclusions": [
+    {
+      "reason": "job-seeker-self-promo",
+      "patterns": [
+        "#opentowork\\b",
+        "\\bi(?:'|’)?m\\s+looking\\s+for\\s+(?:a\\s+)?(?:job|role|opportunity|opportunities|work|position)\\b",
+        "\\bi\\s+am\\s+looking\\s+for\\s+(?:a\\s+)?(?:job|role|opportunity|opportunities|work|position)\\b",
+        "\\b(?:i(?:'|’)?m|i\\s+am|someone\\s+i\\s+know\\s+is)\\s+currently\\s+looking\\s+for\\b",
+        "(?:^|\\n)\\s*currently\\s+looking\\s+for\\b",
+        "\\b(?:urgently\\s+)?looking\\s+for\\s+(?!your\\b)(?:projects?\\s*(?:&|and)\\s*jobs?|new\\s+opportunit(?:y|ies)|[\\w\\s/+.-]{0,40}\\bopportunit(?:y|ies))\\b",
+        "\\bopen\\s+to\\s+work\\b",
+        "\\bopen\\s+for\\s+(?:work|remote|hire|projects?|opportunit(?:y|ies))\\b",
+        "\\bopen\\s+to\\s+[\\w\\s/+.-]{0,35}\\bopportunit(?:y|ies)\\b",
+        "\\blooking\\s+for\\s+my\\s+next\\s+role\\b",
+        "\\bsaya\\s+(?:sedang\\s+)?mencari\\s+(?:kerja|pekerjaan|loker)\\b",
+        "\\bavailable\\s+for\\s+hire\\b",
+        "\\bavailable\\s+to\\s+start\\s+immediately\\b",
+        "\\bis\\s+anyone\\s+hiring\\b",
+        "\\bconnect\\s+me\\s+with\\s+a\\s+recruiter\\b",
+        "\\bmy\\s+tech\\s+stack\\s*:",
+        "\\bhere(?:'|’)?s\\s+my\\s+(?:cv|portfolio|resume)\\b",
+        "\\bhappy\\s+to\\s+share\\s+my\\s+(?:cv|resume|portfolio)\\b",
+        "\\b(?:i(?:'|’)?m|i\\s+am)\\s+(?:a\\s+)?(?:software|backend|frontend|full[\\s-]?stack|mobile|android|ios|web|devops|qa)\\s+(?:engineer|developer)\\s+based\\s+in\\b"
+      ]
+    },
+    {
+      "reason": "reply-or-cold-pitch",
+      "patterns": [
+        "\\breplying\\s+to\\s+@",
+        "\\bi\\s+saw\\s+your\\s+post\\s+about\\b",
+        "\\bwanted\\s+to\\s+ask\\s+if\\s+you(?:'|’)?re\\s+(?:also\\s+|still\\s+)?hiring\\b",
+        "\\bask\\s+if\\s+you(?:'|’)?re\\s+(?:also\\s+|still\\s+)?hiring\\b",
+        "\\bizin\\s+(?:tanya|melamar|dm)\\b"
+      ]
+    },
+    {
+      "reason": "bootcamp-or-course-promo",
+      "patterns": [
+        "\\bbootcamp\\b",
+        "\\bdiskon\\s+kelas\\b",
+        "\\bdigital\\s+course\\b",
+        "\\bonline\\s+course\\b",
+        "\\bwebinar\\s+gratis\\b",
+        "\\bfree\\s+workshop\\b",
+        "\\bdaftar\\s+(?:kelas|bootcamp|workshop)\\b",
+        "\\bbelajar\\s+coding\\s+dari\\s+nol\\b"
+      ]
+    },
+    {
+      "reason": "unpaid-or-intern",
+      "patterns": [
+        "\\bunpaid\\b",
+        "\\btanpa\\s+gaji\\b",
+        "\\bvolunteer\\s+developer\\b",
+        "\\binternship\\s+only\\b",
+        "\\bmagang\\s+(?:unpaid|tanpa\\s+uang\\s+saku)\\b",
+        "\\b(?:we(?:'|’)?re\\s+hiring|looking\\s+for|open\\s+position|loker|lowongan).{0,35}\\b(?:intern|internship|magang)\\b"
+      ]
+    },
+    {
+      "reason": "foreign-eligibility-restriction",
+      "patterns": [
+        "\\bus\\s+citizen(?:s)?\\s+only\\b",
+        "\\bus\\s+only\\b",
+        "\\beu\\s+only\\b",
+        "\\beu\\s+residents?\\s+only\\b",
+        "\\buk\\s+only\\b",
+        "\\bsingapore\\s+citizen(?:s)?\\s+only\\b",
+        "\\bsingaporean(?:s)?\\s+(?:&|and)\\s+pr\\s+only\\b",
+        "\\bsg\\s+citizen(?:s)?\\s+only\\b",
+        "\\bmalaysian(?:s)?\\s+only\\b",
+        "\\bphilippine(?:s)?\\s+only\\b",
+        "\\bindian\\s+citizen(?:s)?\\s+only\\b",
+        "\\bmust\\s+be\\s+(?:located|based|residing)\\s+in\\s+(?:the\\s+)?(?:us|usa|uk|eu|europe|canada|australia|singapore|malaysia|india|germany|japan)\\b",
+        "\\b(?:us|uk|eu|canada|australia|singapore)\\s+work\\s+authorization\\s+required\\b",
+        "\\bsecurity\\s+clearance\\s+required\\b",
+        "\\bno\\s+visa\\s+sponsorship\\b.{0,40}\\b(?:us|uk|eu|canada|australia|singapore)\\b",
+        "\\bmust\\s+be\\s+eligible\\s+to\\s+work\\s+in\\s+(?:the\\s+)?(?:us|usa|uk|eu|canada|australia|singapore|malaysia)\\b"
+      ]
+    },
+    {
+      "reason": "foreign-onsite-required",
+      "patterns": [
+        "\\b(?:wfo|on-?site|in-?office|hybrid)\\b.{0,40}\\b(?:singapore|kuala\\s+lumpur|malaysia|bangkok|manila|tokyo|japan|berlin|london|nyc|san\\s+francisco|austin|sydney|dubai|india|bangalore)\\b",
+        "\\b(?:singapore|kuala\\s+lumpur|malaysia|bangkok|manila|tokyo|japan|berlin|london|nyc|san\\s+francisco|austin|sydney|dubai|india|bangalore)\\b.{0,30}\\b(?:wfo|on-?site|in-?office|hybrid|relocation\\s+required)\\b",
+        "\\brelocation\\s+to\\s+(?:singapore|japan|germany|malaysia|us|usa|uk|europe|australia|dubai)\\b"
+      ]
+    }
+  ],
+  "roles": [
+    { "id": "fullstack", "label": "Full Stack Developer", "category": "dev", "priority": "boost", "patterns": ["\\bfull[\\s-]?stack\\s*(?:web\\s*)?(?:developer|dev|engineer)?\\b"] },
+    { "id": "backend", "label": "Backend Developer", "category": "dev", "priority": "boost", "patterns": ["\\bback[\\s-]?end\\s*(?:developer|dev|engineer)\\b"] },
+    { "id": "frontend", "label": "Frontend Developer", "category": "dev", "priority": "boost", "patterns": ["\\bfront[\\s-]?end\\s*(?:developer|dev|engineer)\\b"] },
+    { "id": "dotnet", "label": ".NET Developer", "category": "dev", "priority": "boost", "patterns": ["(?:(?<!\\w)\\.net|\\bdotnet|(?<!\\w)c#)\\s*(?:developer|dev|engineer)\\b"] },
+    { "id": "software-engineer", "label": "Software Engineer", "category": "dev", "priority": "boost", "patterns": ["\\bsoftware\\s+(?:developer|engineer)\\b", "\\bweb\\s+developer\\b", "\\bprogrammer\\b"] },
+    { "id": "android", "label": "Android Developer", "category": "dev", "priority": "normal", "patterns": ["\\bandroid\\s*(?:developer|dev|engineer)\\b", "\\bmobile\\s*(?:developer|dev|engineer)\\b"] },
+    { "id": "ios", "label": "iOS Developer", "category": "dev", "priority": "normal", "patterns": ["\\bios\\s*(?:developer|dev|engineer)\\b"] },
+    { "id": "devops", "label": "DevOps Engineer", "category": "eng", "priority": "normal", "patterns": ["\\bdevops\\s*(?:engineer)?\\b", "\\bsre\\b", "\\bcloud\\s+engineer\\b", "\\bplatform\\s+engineer\\b"] },
+    { "id": "qa", "label": "QA Engineer", "category": "eng", "priority": "normal", "patterns": ["\\bqa\\s*(?:automation\\s*)?(?:engineer|analyst|tester)\\b", "\\bquality\\s+assurance\\b", "\\bautomation\\s+engineer\\b", "\\bsdet\\b"] },
+    { "id": "security", "label": "IT Security Engineer", "category": "eng", "priority": "normal", "patterns": ["\\bit\\s+security\\s*(?:engineer|analyst)?\\b", "\\bcyber\\s*security\\s*(?:engineer|analyst)\\b", "\\bsecurity\\s+engineer\\b", "\\bpentest(?:er)?\\b"] },
+    { "id": "data-eng", "label": "Data/ML Engineer", "category": "eng", "priority": "normal", "patterns": ["\\bdata\\s+engineer\\b", "\\bml\\s+engineer\\b", "\\bmachine\\s+learning\\s+engineer\\b"] },
+    { "id": "ai-eng", "label": "AI Engineer", "category": "eng", "priority": "boost", "patterns": ["\\bai\\s+engineer\\b", "\\bgen(?:erative)?\\s*ai\\s+engineer\\b", "\\bllm\\s+engineer\\b", "\\bai\\s*(?:&|and)\\s*ml\\s+engineer\\b"] },
+    { "id": "it-infra", "label": "IT Support / Infra", "category": "eng", "priority": "normal", "patterns": ["\\bit\\s+(?:helpdesk|support|infra(?:structure)?)\\b", "\\bnetwork\\s+(?:security\\s+)?engineer\\b", "\\bsystem\\s+admin(?:istrator)?\\b", "\\bsysadmin\\b"] },
+    { "id": "tech-ba", "label": "IT / Technical Business Analyst", "category": "eng", "priority": "normal", "patterns": ["\\b(?:it|technical)\\s+business\\s+analyst\\b", "\\berp\\s+consultant\\b"] },
+    { "id": "pm", "label": "Project/Product Manager", "category": "non-dev", "priority": "penalty", "patterns": ["\\bproject\\s+manager\\b", "\\bproduct\\s+manager\\b", "\\bscrum\\s+master\\b"] },
+    { "id": "non-dev-other", "label": "Non-Dev Role", "category": "non-dev", "priority": "penalty", "patterns": ["\\bui\\/?ux\\s+designer\\b", "\\bgraphic\\s+designer\\b", "\\bsocial\\s+media\\b", "\\bdigital\\s+marketing\\b", "\\baccount\\s+executive\\b", "\\bcontent\\s+(?:writer|creator)\\b", "\\bvideo\\s+editor\\b", "\\bsales(?:man|\\s+b2b|\\s+konsultan|\\s+supervis\\w*)?\\b", "\\bhr\\s+staff\\b", "\\bfinance\\s*(?:staff)?\\b", "\\baccounting\\s*(?:staff)?\\b", "\\bmarketplace\\s+specialist\\b", "\\bgeneral\\s+affair\\b", "\\bstaff\\s+maintenance\\b", "\\b(?:kitchen\\s+staff|staff\\s+kitchen|helper\\s+kitchen|barista|kasir)\\b", "\\b(?:nail\\s+therapist|terapis\\s+reflexology|english\\s+teacher|guru)\\b", "\\b(?:warehouse\\s*-?\\s*shift\\s+lead|shift\\s+lead|crew\\s+store|security|driver|kurir)\\b", "\\b(?:tukang\\s+(?:payet|pola|jahit|serabutan))\\b", "\\b(?:administrasi|purchasing|customer\\s+operation|operational\\s+.*support)\\b"] }
+  ],
+  "preferredTags": ["techthreads", "tech threads", "it loker", "lokerit", "loker", "indonesiathreads", "indonesia threads", "hiring", "fullstack", "devops", "itsecurity", "qualityassurance"],
+  "applyChannelPatterns": {
+    "dm": ["\\bdm\\b", "\\bdirect\\s+message\\b", "\\bdrop\\s+(?:a\\s+)?dm\\b", "\\bmessage\\s+me\\b", "\\bchat\\s+me\\b"],
+    "form": ["forms\\.gle", "docs\\.google\\.com/forms", "bit\\.ly", "airtable\\.com", "typeform\\.com", "tally\\.so", "notion\\.site"],
+    "email": ["[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}"],
+    "ats": ["linkedin\\.com/jobs", "glints\\.com", "jobstreet", "kalibrr", "dealls", "lever\\.co", "greenhouse\\.io", "workable\\.com", "ashbyhq\\.com"]
+  }
+}

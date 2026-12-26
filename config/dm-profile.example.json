@@ -1,0 +1,27 @@
+{
+  "fullName": "Your Full Name",
+  "email": "you@example.com",
+  "linkedinUrl": "https://www.linkedin.com/in/your-handle/",
+  "githubUrl": "https://github.com/your-handle",
+  "cvUrl": "",
+  "portfolioUrl": "",
+  "headline": "Software Developer (TypeScript, Node.js, PostgreSQL)",
+  "locationLabel": "Your City, Country",
+  "locationLabelId": "kota kamu",
+  "educationLine": "a Computer Science graduate",
+  "educationLineId": "lulusan Teknik Informatika",
+  "experienceSummary": "1–2 years of software development experience",
+  "experienceSummaryId": "1–2 tahun pengalaman pengembangan perangkat lunak",
+  "primaryStack": "TypeScript & Node.js",
+  "cvFactSheet": "Add your verified education, work experience, projects, skills, certifications, and languages here so LLM drafts stay strictly factual.",
+  "angleHighlights": {
+    "ai": {
+      "id": "Saya juga tertarik membangun web app dan workflow otomasi praktis yang menggabungkan API dengan AI.",
+      "en": "I also enjoy combining web apps, APIs, and practical AI automation workflows."
+    },
+    "web": {
+      "id": "Saya terbiasa mengerjakan pengembangan dari sisi backend API hingga antarmuka web.",
+      "en": "I am comfortable working end-to-end across backend APIs and web interfaces."
+    }
+  }
+}

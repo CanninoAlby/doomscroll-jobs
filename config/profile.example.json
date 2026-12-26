@@ -1,0 +1,42 @@
+{
+  "location": {
+    "homeCity": "your-city",
+    "preferredCities": ["your-city", "nearby-city"],
+    "domesticCities": ["jakarta", "bandung", "surabaya", "yogyakarta", "bali", "indonesia"]
+  },
+  "experience": {
+    "yearsApproximate": 1.5,
+    "summary": "1-2 yrs software development experience"
+  },
+  "education": {
+    "degree": "Computer Science / Informatics Engineering",
+    "status": "Graduate",
+    "gpa": 3.5,
+    "gpaScale": 4.0
+  },
+  "languages": {
+    "indonesian": "Native",
+    "english": "Professional working proficiency"
+  },
+  "skills": {
+    "core": [
+      { "name": "TypeScript", "patterns": ["\\btypescript\\b", "\\bts\\b"] },
+      { "name": "JavaScript", "patterns": ["\\bjavascript\\b", "\\bjs\\b"] },
+      { "name": "Node.js", "patterns": ["\\bnode\\.?js\\b", "\\bnodejs\\b"] },
+      { "name": "PostgreSQL", "patterns": ["\\bpostgre(?:sql)?\\b", "\\bpostgres\\b"] },
+      { "name": "REST API", "patterns": ["\\brest(?:ful)?\\s*api(?:s)?\\b", "\\bapi\\b"] },
+      { "name": "Git", "patterns": ["\\bgit\\b"] }
+    ],
+    "secondary": [
+      { "name": "Python", "patterns": ["\\bpython\\b"] },
+      { "name": "Java", "patterns": ["\\bjava\\b(?!script)"] }
+    ],
+    "watchlistGaps": [
+      { "name": "React", "patterns": ["\\breact(?:\\.?js)?\\b"] },
+      { "name": "Next.js", "patterns": ["\\bnext\\.?js\\b", "\\bnextjs\\b"] },
+      { "name": "Golang", "patterns": ["\\bgolang\\b", "\\bgo\\s+developer\\b"] },
+      { "name": "Docker/K8s", "patterns": ["\\bdocker\\b", "\\bkubernetes\\b", "\\bk8s\\b"] },
+      { "name": "AWS/GCP", "patterns": ["\\baws\\b", "\\bgcp\\b", "\\bazure\\b"] }
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "lookbackDays": 30,
+  "maxScrollsPerSource": 30,
+  "maxAcceptedPerSource": 40,
+  "maxPostsSinceLastAccepted": 25,
+  "maxConsecutiveOldPosts": 8,
+  "maxConsecutiveExistingPosts": 15,
+  "maxThreadExpansionsPerRun": 60,
+  "dedupeWindowDays": 14,
+  "pacing": {
+    "minDelayMs": 1800,
+    "maxDelayMs": 4200,
+    "scrollWaitMs": 2200,
+    "betweenSourcesMs": 4000
+  },
+  "sources": [
+    {
+      "id": "search-hiring-remote-dev",
+      "type": "search",
+      "label": "Hiring Remote Developer",
+      "query": "hiring remote developer",
+      "useAfterDate": true,
+      "enabled": true
+    },
+    {
+      "id": "tag-hiring",
+      "type": "tag",
+      "label": "Tag: Hiring",
+      "query": "hiring",
+      "useAfterDate": false,
+      "enabled": true
+    }
+  ]
+}

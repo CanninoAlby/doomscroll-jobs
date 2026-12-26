@@ -1,0 +1,50 @@
+{
+  "lookbackDays": 30,
+  "maxScrollsPerAccount": 40,
+  "maxAcceptedPerAccount": 0,
+  "maxConsecutiveOldPosts": 5,
+  "maxConsecutiveExistingPosts": 10,
+  "discovery": {
+    "minFollowers": 5000,
+    "minJobPostRatio": 0.6,
+    "minSampledPosts": 3,
+    "maxSamplePosts": 8,
+    "maxCandidatesPerRun": 25,
+    "queries": [
+      "loker",
+      "loker IT",
+      "hiring",
+      "lowongan kerja",
+      "info loker tech"
+    ],
+    "hiringBioKeywords": [
+      "hiring",
+      "hire",
+      "hires",
+      "loker",
+      "lowongan",
+      "career",
+      "karir",
+      "job",
+      "jobs",
+      "vacancy",
+      "vacancies",
+      "recruit",
+      "talent",
+      "info loker",
+      "job board",
+      "hrd"
+    ]
+  },
+  "accounts": [
+    {
+      "handle": "example_job_board",
+      "enabled": false,
+      "displayName": "Example Hiring Account",
+      "followers": null,
+      "bio": "Replace with a Threads hiring account handle and set enabled to true",
+      "jobPostRatio": null,
+      "addedSource": "seed"
+    }
+  ]
+}

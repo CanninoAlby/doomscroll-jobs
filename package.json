@@ -1,0 +1,31 @@
+{
+  "name": "thread-scrapper",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Routine Threads job scraper modeled on manual pins and CV profile, with dual scoring, SQLite storage, CLI triage, and high-density local dashboard.",
+  "scripts": {
+    "build:server": "tsc -p tsconfig.json",
+    "build:dashboard": "npm --prefix dashboard run build",
+    "build": "npm run build:server && npm run build:dashboard",
+    "test": "node --test dist/tests/scorer.test.js dist/tests/dm.test.js dist/tests/db-merge.test.js dist/tests/dedupe.test.js dist/tests/accounts.test.js",
+    "test:dev": "npm run build:server && npm test",
+    "login": "node dist/src/cli.js login",
+    "probe": "node dist/src/cli.js probe",
+    "probe-dm": "node dist/src/cli.js probe-dm",
+    "scrape": "node dist/src/cli.js scrape",
+    "rescore": "node dist/src/cli.js rescore",
+    "dedupe": "node dist/src/cli.js dedupe",
+    "list": "node dist/src/cli.js list",
+    "digest": "node dist/src/cli.js digest",
+    "feedback": "node dist/src/cli.js feedback",
+    "serve": "node dist/src/cli.js serve"
+  },
+  "dependencies": {
+    "playwright": "^1.56.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.2"
+  }
+}

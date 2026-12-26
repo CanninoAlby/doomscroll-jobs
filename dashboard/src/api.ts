@@ -1,0 +1,281 @@
+import type {
+  AccountsResponse,
+  ClassifySnapshot,
+  CuratedAccountEntry,
+  DatasetKind,
+  DiscoveredAccountRecord,
+  DmLanguage,
+  DmPrefillResponse,
+  DmWarning,
+  FeedbackReport,
+  LeadFilters,
+  LeadRecord,
+  LeadStatus,
+  PerRoleCvFitItem,
+  RunRecord,
+  ScrapeSnapshot,
+  SourceSummary,
+  StatsResponse,
+} from './types.ts';
+
+async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+function buildFilterParams(filters: LeadFilters): URLSearchParams {
+  const params = new URLSearchParams();
+  params.set('dataset', filters.dataset);
+  params.set('status', filters.status);
+  params.set('workMode', filters.workMode);
+  params.set('locationTier', filters.locationTier);
+  params.set('tag', filters.tag);
+  params.set('sourceId', filters.sourceId);
+  params.set('applyMethod', filters.applyMethod);
+  if (filters.runId !== 'all') {
+    params.set('runId', filters.runId);
+    params.set('runMode', filters.runMode);
+  }
+  params.set('minPinScore', String(filters.minPinScore));
+  params.set('minCvScore', String(filters.minCvScore));
+  params.set('includeExcluded', String(filters.includeExcluded));
+  params.set('sortBy', filters.sortBy);
+  params.set('sortDir', filters.sortDir);
+  if (filters.search.trim()) {
+    params.set('search', filters.search.trim());
+  }
+  return params;
+}
+
+export async function fetchLeads(filters: LeadFilters): Promise<LeadRecord[]> {
+  const params = buildFilterParams(filters);
+  const data = await jsonFetch<{ leads: LeadRecord[] }>(`/api/leads?${params.toString()}`);
+  return data.leads;
+}
+
+export async function fetchLeadDetail(id: number): Promise<{
+  lead: LeadRecord;
+  perRoleCvFit: PerRoleCvFitItem[];
+}> {
+  return jsonFetch(`/api/leads/${id}`);
+}
+
+export async function fetchStats(filters?: LeadFilters): Promise<StatsResponse> {
+  const qs = filters ? `?${buildFilterParams(filters).toString()}` : '';
+  return jsonFetch<StatsResponse>(`/api/stats${qs}`);
+}
+
+export async function fetchRuns(dataset?: DatasetKind): Promise<RunRecord[]> {
+  const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
+  const data = await jsonFetch<{ runs: RunRecord[] }>(`/api/runs${qs}`);
+  return data.runs;
+}
+
+export async function fetchFeedback(dataset: DatasetKind = 'search'): Promise<FeedbackReport> {
+  return jsonFetch<FeedbackReport>(`/api/feedback?dataset=${encodeURIComponent(dataset)}`);
+}
+
+export async function updateLead(
+  id: number,
+  status: LeadStatus,
+  notes?: string
+): Promise<LeadRecord> {
+  const data = await jsonFetch<{ lead: LeadRecord }>(`/api/leads/${id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status, notes }),
+  });
+  return data.lead;
+}
+
+export async function triggerRescore(dataset?: DatasetKind): Promise<{ rescored: number }> {
+  const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
+  return jsonFetch<{ rescored: number }>(`/api/rescore${qs}`, { method: 'POST' });
+}
+
+export async function triggerClassify(dataset: DatasetKind): Promise<{
+  ok: boolean;
+  error?: string;
+  snapshot: ClassifySnapshot;
+}> {
+  return jsonFetch(`/api/classify?dataset=${encodeURIComponent(dataset)}`, { method: 'POST' });
+}
+
+export async function triggerDigest(dataset: DatasetKind = 'search'): Promise<{ count: number; dataset: DatasetKind }> {
+  return jsonFetch<{ count: number; dataset: DatasetKind }>(
+    `/api/digest?dataset=${encodeURIComponent(dataset)}`,
+    { method: 'POST' }
+  );
+}
+
+export async function generateDmDraft(
+  id: number,
+  options: { language?: DmLanguage; role?: string; useLlm?: boolean } = {}
+): Promise<{
+  draft: string;
+  language: DmLanguage;
+  role: string;
+  warnings: DmWarning[];
+  usedLlm: boolean;
+  llmModel: string | null;
+  llmError: string | null;
+  lead: LeadRecord;
+}> {
+  return jsonFetch(`/api/leads/${id}/dm-draft`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+  });
+}
+
+export async function fetchDmDraftInfo(id: number): Promise<{
+  draft: string | null;
+  language: DmLanguage | null;
+  role: string | null;
+  warnings: DmWarning[];
+}> {
+  return jsonFetch(`/api/leads/${id}/dm-draft`);
+}
+
+export async function saveDmDraft(
+  id: number,
+  payload: { draft: string; language?: DmLanguage; role?: string }
+): Promise<{ lead: LeadRecord; warnings: DmWarning[] }> {
+  return jsonFetch(`/api/leads/${id}/dm-draft`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function prefillDmInBrowser(
+  id: number,
+  draft: string
+): Promise<DmPrefillResponse> {
+  return jsonFetch(`/api/leads/${id}/dm-prefill`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ draft }),
+  });
+}
+
+export async function generateEmailDraft(
+  id: number,
+  options: { language?: DmLanguage; role?: string; useLlm?: boolean } = {}
+): Promise<{
+  subject: string;
+  body: string;
+  language: DmLanguage;
+  role: string;
+  warnings: DmWarning[];
+  usedLlm: boolean;
+  llmModel: string | null;
+  llmError: string | null;
+  lead: LeadRecord;
+}> {
+  return jsonFetch(`/api/leads/${id}/email-draft`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options),
+  });
+}
+
+export async function saveEmailDraft(
+  id: number,
+  payload: { subject: string; body: string; language?: DmLanguage; role?: string }
+): Promise<{ lead: LeadRecord }> {
+  return jsonFetch(`/api/leads/${id}/email-draft`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchSources(): Promise<{ lookbackDays: number; sources: SourceSummary[] }> {
+  return jsonFetch('/api/sources');
+}
+
+export async function fetchAccounts(): Promise<AccountsResponse> {
+  return jsonFetch('/api/accounts');
+}
+
+export async function addCuratedAccount(
+  handle: string
+): Promise<{ account: CuratedAccountEntry; accounts: CuratedAccountEntry[] }> {
+  return jsonFetch('/api/accounts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ handle }),
+  });
+}
+
+export async function toggleCuratedAccount(
+  handle: string,
+  enabled: boolean
+): Promise<{ account: CuratedAccountEntry; accounts: CuratedAccountEntry[] }> {
+  return jsonFetch(`/api/accounts/${encodeURIComponent(handle)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export async function deleteCuratedAccount(
+  handle: string
+): Promise<{ deleted: string; accounts: CuratedAccountEntry[] }> {
+  return jsonFetch(`/api/accounts/${encodeURIComponent(handle)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function startScrapeJob(payload: {
+  dataset?: DatasetKind;
+  sourceIds?: string[];
+  handles?: string[];
+  lookbackDays?: number;
+  sinceLastScrape?: boolean;
+  headless?: boolean;
+}): Promise<{ ok: boolean; error?: string; snapshot: ScrapeSnapshot }> {
+  return jsonFetch('/api/scrape/start', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function startAccountDiscovery(payload: {
+  headless?: boolean;
+}): Promise<{ ok: boolean; error?: string; snapshot: ScrapeSnapshot }> {
+  return jsonFetch('/api/accounts/discover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function approveDiscoveredAccount(
+  handle: string
+): Promise<{ discovered: DiscoveredAccountRecord; accounts: CuratedAccountEntry[] }> {
+  return jsonFetch(`/api/accounts/discovered/${encodeURIComponent(handle)}/approve`, {
+    method: 'POST',
+  });
+}
+
+export async function rejectDiscoveredAccount(
+  handle: string
+): Promise<{ discovered: DiscoveredAccountRecord; accounts: CuratedAccountEntry[] }> {
+  return jsonFetch(`/api/accounts/discovered/${encodeURIComponent(handle)}/reject`, {
+    method: 'POST',
+  });
+}
+
+export async function cancelScrapeJob(): Promise<{ ok: boolean; snapshot: ScrapeSnapshot }> {
+  return jsonFetch('/api/scrape/cancel', { method: 'POST' });
+}
+
+export async function triggerFixLogin(): Promise<{ ok: boolean; message: string }> {
+  return jsonFetch('/api/auth/login', { method: 'POST' });
+}

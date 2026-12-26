@@ -1,0 +1,738 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  BarChart3,
+  Download,
+  KeyRound,
+  Loader2,
+  Play,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Terminal,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  fetchFeedback,
+  fetchLeads,
+  fetchRuns,
+  fetchStats,
+  triggerClassify,
+  triggerDigest,
+  triggerFixLogin,
+  triggerRescore,
+  updateLead,
+} from './api.ts';
+import { LeadDrawer } from './components/LeadDrawer.tsx';
+import { LeadTable } from './components/LeadTable.tsx';
+import { ScrapeModal } from './components/ScrapeModal.tsx';
+import { Sidebar } from './components/Sidebar.tsx';
+import { Sparkline } from './components/Sparkline.tsx';
+import type {
+  ClassifySnapshot,
+  DatasetKind,
+  FeedbackReport,
+  LeadFilters,
+  LeadRecord,
+  LeadStatus,
+  RunRecord,
+  ScrapeSnapshot,
+  StatsResponse,
+} from './types.ts';
+
+const UI_STATE_KEY = 'thread-scrapper:ui-state:v1';
+
+const INITIAL_FILTERS: LeadFilters = {
+  dataset: 'search',
+  status: 'all',
+  workMode: 'all',
+  locationTier: 'all',
+  tag: 'all',
+  sourceId: 'all',
+  applyMethod: 'all',
+  runId: 'all',
+  runMode: 'any',
+  minPinScore: 0,
+  minCvScore: 0,
+  includeExcluded: false,
+  search: '',
+  sortBy: 'pinScore',
+  sortDir: 'desc',
+};
+
+interface PersistedUiState {
+  filters?: Partial<LeadFilters>;
+  sidebarCollapsed?: boolean;
+  selectedLeadId?: number | null;
+}
+
+function loadUiState(): PersistedUiState {
+  try {
+    const raw = window.localStorage.getItem(UI_STATE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as PersistedUiState;
+  } catch {
+    return {};
+  }
+}
+
+function saveUiState(state: {
+  filters: LeadFilters;
+  sidebarCollapsed: boolean;
+  selectedLeadId: number | null;
+}): void {
+  try {
+    window.localStorage.setItem(UI_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
+}
+
+const INITIAL_SNAPSHOT: ScrapeSnapshot = {
+  lockOwner: 'idle',
+  mode: 'search',
+  phase: 'idle',
+  runId: null,
+  sourceIndex: 0,
+  sourceTotal: 0,
+  sourceLabel: null,
+  expandIndex: 0,
+  expandTotal: 0,
+  postsSeen: 0,
+  logs: [],
+  lastSummary: null,
+  cancelling: false,
+};
+
+export default function App() {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => Boolean(loadUiState().sidebarCollapsed)
+  );
+  const [filters, setFilters] = useState<LeadFilters>(() => ({
+    ...INITIAL_FILTERS,
+    ...(loadUiState().filters ?? {}),
+  }));
+  const [leads, setLeads] = useState<LeadRecord[]>([]);
+  const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [runs, setRuns] = useState<RunRecord[]>([]);
+  const [selectedLead, setSelectedLead] = useState<LeadRecord | null>(null);
+  const persistedSelectedIdRef = useRef<number | null>(loadUiState().selectedLeadId ?? null);
+  const [loading, setLoading] = useState(false);
+  const [classifySnap, setClassifySnap] = useState<ClassifySnapshot | null>(null);
+  const [classifyDismissed, setClassifyDismissed] = useState(false);
+  const prevClassifyRunningRef = useRef(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedback, setFeedback] = useState<FeedbackReport | null>(null);
+  const [scrapeOpen, setScrapeOpen] = useState(false);
+  const [scrapeSnap, setScrapeSnap] = useState<ScrapeSnapshot>(INITIAL_SNAPSHOT);
+  const [dismissedBannerRunId, setDismissedBannerRunId] = useState<number | null>(null);
+  const prevLockOwnerRef = useRef<ScrapeSnapshot['lockOwner']>('idle');
+  const refreshRef = useRef<() => Promise<void>>(async () => {});
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3000);
+  };
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [leadsData, statsData, runsData] = await Promise.all([
+        fetchLeads(filters),
+        fetchStats(filters),
+        fetchRuns(filters.dataset),
+      ]);
+      setLeads(leadsData);
+      setStats(statsData);
+      setRuns(runsData);
+      setSelectedLead((prev) => {
+        if (prev) return leadsData.find((l) => l.id === prev.id) ?? null;
+        const restoreId = persistedSelectedIdRef.current;
+        if (restoreId !== null) {
+          persistedSelectedIdRef.current = null;
+          return leadsData.find((l) => l.id === restoreId) ?? null;
+        }
+        return null;
+      });
+    } catch (err) {
+      showToast(`Error: ${(err as Error).message}`);
+    } finally {
+      setLoading(false);
+    }
+  }, [filters]);
+
+  useEffect(() => {
+    refreshRef.current = refresh;
+    void refresh();
+  }, [refresh]);
+
+  useEffect(() => {
+    saveUiState({
+      filters,
+      sidebarCollapsed,
+      selectedLeadId: selectedLead?.id ?? null,
+    });
+  }, [filters, sidebarCollapsed, selectedLead?.id]);
+
+  useEffect(() => {
+    const es = new EventSource('/api/scrape/stream');
+    es.onmessage = (event) => {
+      try {
+        const snap = JSON.parse(event.data) as ScrapeSnapshot;
+        const wasScraping = prevLockOwnerRef.current === 'scraping';
+        prevLockOwnerRef.current = snap.lockOwner;
+        setScrapeSnap(snap);
+
+        // When a scrape finishes, auto-refresh table & stats WITHOUT resetting filters or closing drawer
+        if (wasScraping && snap.lockOwner === 'idle') {
+          void refreshRef.current();
+        }
+      } catch {
+        // ignore malformed SSE chunk
+      }
+    };
+    const clsEs = new EventSource('/api/classify/stream');
+    clsEs.onmessage = (event) => {
+      try {
+        const snap = JSON.parse(event.data) as ClassifySnapshot;
+        const wasRunning = prevClassifyRunningRef.current;
+        prevClassifyRunningRef.current = snap.running;
+        if (snap.running) setClassifyDismissed(false);
+        setClassifySnap(snap);
+        if (wasRunning && !snap.running && snap.done) {
+          void refreshRef.current();
+        }
+      } catch {
+        // ignore malformed SSE chunk
+      }
+    };
+    return () => {
+      es.close();
+      clsEs.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (feedbackOpen) setFeedbackOpen(false);
+        else if (scrapeOpen) setScrapeOpen(false);
+        else if (selectedLead) setSelectedLead(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [feedbackOpen, scrapeOpen, selectedLead]);
+
+  const handleFilterChange = (patch: Partial<LeadFilters>) => {
+    setFilters((prev) => ({ ...prev, ...patch }));
+  };
+
+  const handleDatasetChange = (dataset: DatasetKind) => {
+    if (dataset === filters.dataset) return;
+    setSelectedLead(null);
+    setFilters((prev) => ({
+      ...prev,
+      dataset,
+      tag: 'all',
+      sourceId: 'all',
+      runId: 'all',
+      runMode: 'any',
+    }));
+  };
+
+  const handleSort = (col: LeadFilters['sortBy']) => {
+    setFilters((prev) => ({
+      ...prev,
+      sortBy: col,
+      sortDir: prev.sortBy === col && prev.sortDir === 'desc' ? 'asc' : 'desc',
+    }));
+  };
+
+  const handleLeadChanged = (updated: LeadRecord) => {
+    setLeads((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+    setSelectedLead((prev) => (prev?.id === updated.id ? updated : prev));
+  };
+
+  const handleUpdateLead = async (id: number, status: LeadStatus, notes?: string) => {
+    try {
+      const updated = await updateLead(id, status, notes);
+      const leavesQueue = filters.status !== 'all' && updated.status !== filters.status;
+      setLeads((prev) =>
+        leavesQueue
+          ? prev.filter((l) => l.id !== id)
+          : prev.map((l) => (l.id === id ? updated : l))
+      );
+      if (selectedLead?.id === id) {
+        setSelectedLead(leavesQueue ? null : updated);
+      }
+      const nextStats = await fetchStats(filters);
+      setStats(nextStats);
+      showToast(`Lead #${id} marked ${status}`);
+    } catch (err) {
+      showToast(`Update failed: ${(err as Error).message}`);
+    }
+  };
+
+  const handleRescore = async () => {
+    try {
+      const res = await triggerRescore(filters.dataset);
+      showToast(`Rescored ${res.rescored} leads`);
+      await refresh();
+    } catch (err) {
+      showToast(`Rescore failed: ${(err as Error).message}`);
+    }
+  };
+
+  const handleClassify = async () => {
+    setClassifyDismissed(false);
+    try {
+      const res = await triggerClassify(filters.dataset);
+      if (!res.ok) {
+        showToast(res.error ?? 'Could not start LLM classification.');
+      } else if (res.snapshot.totalCandidates === 0) {
+        showToast('No unclassified posts left to classify.');
+      }
+    } catch (err) {
+      showToast(`Classify failed: ${(err as Error).message}`);
+    }
+  };
+
+  const handleDigest = async () => {
+    try {
+      const res = await triggerDigest(filters.dataset);
+      const name = res.dataset === 'accounts' ? 'digest-accounts-latest.*' : 'digest-latest.*';
+      showToast(`Exported ${res.count} leads to digests/${name}`);
+    } catch (err) {
+      showToast(`Digest failed: ${(err as Error).message}`);
+    }
+  };
+
+  const openFeedback = async () => {
+    try {
+      const report = await fetchFeedback(filters.dataset);
+      setFeedback(report);
+      setFeedbackOpen(true);
+    } catch (err) {
+      showToast(`Feedback load failed: ${(err as Error).message}`);
+    }
+  };
+
+  const runChronological = [...runs].reverse();
+  const seenSeries = runChronological.map((r) => r.postsSeen);
+  const passedSeries = runChronological.map((r) => r.postsPassed);
+  const isScraping = scrapeSnap.lockOwner === 'scraping';
+  const classifying = Boolean(classifySnap?.running);
+  const classifyPct =
+    classifySnap && classifySnap.totalCandidates > 0
+      ? Math.round((classifySnap.processed / classifySnap.totalCandidates) * 100)
+      : classifySnap?.done
+      ? 100
+      : 0;
+  const showClassifyBar =
+    classifySnap !== null &&
+    (classifySnap.running || (classifySnap.done && !classifyDismissed));
+  const browserBusyReason =
+    scrapeSnap.lockOwner === 'scraping'
+      ? 'Scrape is currently running (browser profile locked).'
+      : scrapeSnap.lockOwner === 'login'
+      ? 'Fix Login browser is open (close it first).'
+      : null;
+  const activeSummary = scrapeSnap.lastSummary;
+  const showBanner =
+    activeSummary !== null && activeSummary.runId !== dismissedBannerRunId && !isScraping;
+  const highlightRunId =
+    filters.runId !== 'all' ? Number(filters.runId) : stats?.latestCompletedRunId ?? null;
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
+      {/* Top Bar */}
+      <header className="h-12 shrink-0 border-b border-slate-800 bg-slate-900 px-4 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <Terminal className="w-4 h-4 text-sky-400" />
+            <span className="font-semibold text-sm tracking-tight">Thread Scrapper</span>
+          </div>
+          <div className="flex items-center rounded border border-slate-700 bg-slate-950 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => handleDatasetChange('search')}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors ${
+                filters.dataset === 'search'
+                  ? 'bg-sky-600 text-white font-medium'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Search className="w-3.5 h-3.5" /> Search / Tags
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDatasetChange('accounts')}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded cursor-pointer transition-colors ${
+                filters.dataset === 'accounts'
+                  ? 'bg-violet-600 text-white font-medium'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" /> Curated Accounts
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 text-xs">
+          <button
+            onClick={() => setScrapeOpen(true)}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded font-medium cursor-pointer ${
+              isScraping
+                ? 'bg-emerald-600/20 border border-emerald-500/40 text-emerald-300'
+                : filters.dataset === 'accounts'
+                ? 'bg-violet-600 text-white hover:bg-violet-500'
+                : 'bg-emerald-600 text-white hover:bg-emerald-500'
+            }`}
+          >
+            {isScraping ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                {scrapeSnap.mode === 'discover_accounts'
+                  ? scrapeSnap.phase === 'expanding'
+                    ? `Finding ${scrapeSnap.expandIndex}/${scrapeSnap.expandTotal}`
+                    : `Search ${scrapeSnap.sourceIndex}/${scrapeSnap.sourceTotal}`
+                  : scrapeSnap.phase === 'expanding'
+                  ? `Expand ${scrapeSnap.expandIndex}/${scrapeSnap.expandTotal}`
+                  : scrapeSnap.phase === 'saving'
+                  ? 'Saving...'
+                  : scrapeSnap.mode === 'accounts'
+                  ? `Posts ${scrapeSnap.sourceIndex}/${scrapeSnap.sourceTotal}`
+                  : `Scrape ${scrapeSnap.sourceIndex}/${scrapeSnap.sourceTotal}`}
+              </>
+            ) : (
+              <>
+                <Play className="w-3.5 h-3.5 fill-current" />{' '}
+                {filters.dataset === 'accounts' ? 'Fetch Job Posts' : 'Run Scrape'}
+              </>
+            )}
+          </button>
+          <button
+            onClick={openFeedback}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 cursor-pointer"
+          >
+            <BarChart3 className="w-3.5 h-3.5" /> Weight Suggestions
+          </button>
+          <button
+            onClick={() => void handleClassify()}
+            disabled={classifying}
+            title="Use batched local OpenCode LLM to fill missing roles, company, and summary (never hides or deletes rows)"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20 disabled:opacity-50 cursor-pointer"
+          >
+            {classifying ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            {classifying && classifySnap ? (
+              <span className="tabular-nums">
+                {classifySnap.processed}/{classifySnap.totalCandidates}
+              </span>
+            ) : (
+              'Classify LLM'
+            )}
+          </button>
+          <button
+            onClick={handleRescore}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 cursor-pointer"
+          >
+            <Activity className="w-3.5 h-3.5" /> Rescore
+          </button>
+          <button
+            onClick={handleDigest}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" /> Export Digest
+          </button>
+          <button
+            onClick={() => void refresh()}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-sky-600 text-white hover:bg-sky-500 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
+      </header>
+
+      {/* High-density KPI + Sparkline Strip */}
+      <div className="shrink-0 border-b border-slate-800 bg-slate-950 px-4 py-2 grid grid-cols-6 gap-3 text-xs">
+        <div className="rounded border border-slate-800 bg-slate-900/70 px-3 py-1.5">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500">Active Leads</div>
+          <div className="text-base font-semibold tabular-nums text-slate-100">
+            {stats ? stats.total - stats.excluded : 0}
+          </div>
+        </div>
+        <div className="rounded border border-slate-800 bg-slate-900/70 px-3 py-1.5">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500">Pinned / Applied</div>
+          <div className="text-base font-semibold tabular-nums text-sky-400">
+            {stats ? `${stats.byStatus.pinned} / ${stats.byStatus.applied}` : '0 / 0'}
+          </div>
+        </div>
+        <div className="rounded border border-slate-800 bg-slate-900/70 px-3 py-1.5">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500">Avg Pin / CV</div>
+          <div className="text-base font-semibold tabular-nums text-emerald-400">
+            {stats ? `${stats.avgPinScore} / ${stats.avgCvScore}` : '0 / 0'}
+          </div>
+        </div>
+        <div className="rounded border border-slate-800 bg-slate-900/70 px-3 py-1.5">
+          <div className="text-[10px] uppercase tracking-wider text-slate-500">Remote / E. Java</div>
+          <div className="text-base font-semibold tabular-nums text-slate-200">
+            {stats ? `${stats.remoteCount} / ${stats.eastJavaCount}` : '0 / 0'}
+          </div>
+        </div>
+        <div className="rounded border border-slate-800 bg-slate-900/70 px-3 py-1.5 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">Seen / Run</div>
+            <div className="text-sm font-semibold tabular-nums text-slate-300">
+              {runs[0]?.postsSeen ?? 0}
+            </div>
+          </div>
+          <Sparkline values={seenSeries} color="#94a3b8" />
+        </div>
+        <div className="rounded border border-slate-800 bg-slate-900/70 px-3 py-1.5 flex items-center justify-between">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">Passed / Run</div>
+            <div className="text-sm font-semibold tabular-nums text-emerald-400">
+              {runs[0]?.postsPassed ?? 0}
+            </div>
+          </div>
+          <Sparkline values={passedSeries} color="#10b981" />
+        </div>
+      </div>
+
+      {/* Classify LLM Live Progress Bar */}
+      {showClassifyBar && classifySnap && (
+        <div className="shrink-0 border-b border-violet-500/30 bg-violet-950/30 px-4 py-2 text-xs space-y-1.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              {classifySnap.running ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400 shrink-0" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              )}
+              <span className="font-medium text-violet-100 truncate">
+                {classifySnap.message || 'Classifying posts via OpenCode...'}
+              </span>
+              {classifySnap.batchTotal > 0 && (
+                <span className="text-[11px] tabular-nums text-violet-300/90 shrink-0">
+                  Batch {classifySnap.batchIndex}/{classifySnap.batchTotal}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-3 shrink-0 tabular-nums text-[11px]">
+              <span className="text-slate-300">
+                {classifySnap.processed}/{classifySnap.totalCandidates} ({classifyPct}%)
+              </span>
+              <span className="text-emerald-400">{classifySnap.keptTech} tech</span>
+              <span className="text-amber-300">{classifySnap.excludedNonTech} non-tech</span>
+              <span className="text-rose-300">{classifySnap.excludedNonJob} non-job</span>
+              {classifySnap.errors > 0 && (
+                <span className="text-rose-400">{classifySnap.errors} err</span>
+              )}
+              {!classifySnap.running && (
+                <button
+                  type="button"
+                  onClick={() => setClassifyDismissed(true)}
+                  className="p-0.5 text-slate-400 hover:text-slate-100 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="h-1.5 rounded bg-slate-800 overflow-hidden">
+            <div
+              className={`h-full transition-all duration-300 ${
+                classifySnap.running ? 'bg-violet-500' : 'bg-emerald-500'
+              }`}
+              style={{ width: `${Math.min(100, classifyPct)}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Run Summary / Auth Banner */}
+      {showBanner && activeSummary && (
+        <div
+          className={`shrink-0 border-b px-4 py-2 flex items-center justify-between gap-3 text-xs ${
+            activeSummary.status === 'paused_auth' || activeSummary.status === 'paused_challenge'
+              ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+              : activeSummary.status === 'completed'
+              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+              : 'border-slate-700 bg-slate-900 text-slate-300'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {(activeSummary.status === 'paused_auth' || activeSummary.status === 'paused_challenge') && (
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+            )}
+            <span className="font-semibold">Run #{activeSummary.runId} ({activeSummary.status})</span>
+            {activeSummary.status === 'completed' ? (
+              <span className="tabular-nums">
+                +{activeSummary.postsNewPassed} new passed ({activeSummary.postsNew} total new) ·{' '}
+                {activeSummary.postsUpdated} updated · {activeSummary.postsDeduped} deduped ·{' '}
+                {activeSummary.postsExcluded} excluded
+              </span>
+            ) : (
+              <span>{activeSummary.errorMessage ?? 'Stopped.'}</span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {activeSummary.status === 'completed' && activeSummary.postsNew > 0 && (
+              <button
+                onClick={() =>
+                  handleFilterChange({ runId: String(activeSummary.runId), runMode: 'new' })
+                }
+                className="px-2 py-0.5 rounded bg-sky-600 text-white hover:bg-sky-500 cursor-pointer"
+              >
+                View New Only
+              </button>
+            )}
+            {(activeSummary.status === 'paused_auth' || activeSummary.status === 'paused_challenge') && (
+              <button
+                onClick={() =>
+                  void triggerFixLogin().then((r) => showToast(r.message))
+                }
+                className="flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500 text-slate-950 font-medium hover:bg-amber-400 cursor-pointer"
+              >
+                <KeyRound className="w-3 h-3" /> Fix Login
+              </button>
+            )}
+            <button
+              onClick={() => setDismissedBannerRunId(activeSummary.runId)}
+              className="p-0.5 hover:opacity-75 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Split Workspace */}
+      <div className="flex-1 flex min-h-0">
+        <Sidebar
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+          filters={filters}
+          onChange={handleFilterChange}
+          stats={stats}
+          runs={runs}
+        />
+
+        <LeadTable
+          leads={leads}
+          selectedId={selectedLead?.id ?? null}
+          highlightRunId={highlightRunId}
+          onSelect={setSelectedLead}
+          onQuickStatus={(id, status) => void handleUpdateLead(id, status)}
+          sortBy={filters.sortBy}
+          sortDir={filters.sortDir}
+          onSort={handleSort}
+        />
+
+        <LeadDrawer
+          lead={selectedLead}
+          browserBusyReason={browserBusyReason}
+          onClose={() => setSelectedLead(null)}
+          onUpdate={(id, status, notes) => void handleUpdateLead(id, status, notes)}
+          onLeadChanged={handleLeadChanged}
+        />
+      </div>
+
+      <ScrapeModal
+        open={scrapeOpen}
+        dataset={filters.dataset}
+        onClose={() => setScrapeOpen(false)}
+        snapshot={scrapeSnap}
+        onNotify={showToast}
+      />
+
+      {/* Non-shifting floating toast */}
+      {toast && (
+        <div className="fixed bottom-4 right-4 z-[60] px-3 py-2 rounded-md border border-sky-500/40 bg-slate-900/95 shadow-lg text-xs text-sky-200">
+          {toast}
+        </div>
+      )}
+
+      {/* Feedback Suggestions Modal */}
+      {feedbackOpen && feedback && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setFeedbackOpen(false);
+          }}
+        >
+          <div className="w-full max-w-xl rounded-md border border-slate-700 bg-slate-900 shadow-xl overflow-hidden text-xs">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+              <div className="font-semibold text-sm text-slate-100">
+                Manual Weight Suggestions (config/scoring.json)
+              </div>
+              <button
+                onClick={() => setFeedbackOpen(false)}
+                className="p-1 text-slate-400 hover:text-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-4 max-h-[70vh] overflow-y-auto">
+              <div className="flex gap-4 text-slate-300">
+                <span>Pinned/Applied: <strong className="tabular-nums text-sky-400">{feedback.pinnedCount}</strong></span>
+                <span>Dismissed: <strong className="tabular-nums text-rose-400">{feedback.dismissedCount}</strong></span>
+              </div>
+
+              {feedback.suggestedWeightAdjustments.length > 0 ? (
+                <div className="space-y-2">
+                  {feedback.suggestedWeightAdjustments.map((s, idx) => (
+                    <div key={idx} className="rounded border border-slate-800 bg-slate-950 p-3">
+                      <div className="font-mono text-sky-300">{s.field}</div>
+                      <div className="text-slate-300 mt-0.5">
+                        Current: <span className="text-slate-400">{String(s.current)}</span> → Suggested:{' '}
+                        <span className="text-emerald-400 font-medium">{s.suggested}</span>
+                      </div>
+                      <div className="text-slate-500 mt-1">{s.reason}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded border border-slate-800 bg-slate-950 p-3 text-slate-400">
+                  No weight changes suggested yet. Pin or dismiss more leads to collect signal.
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded border border-slate-800 bg-slate-950 p-3">
+                  <div className="text-[10px] uppercase text-slate-500 mb-1.5">Top Pinned Roles</div>
+                  {feedback.topPinnedRoles.map((r) => (
+                    <div key={r.role} className="flex justify-between text-slate-300">
+                      <span>{r.role}</span>
+                      <span className="tabular-nums text-sky-400">{r.count}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="rounded border border-slate-800 bg-slate-950 p-3">
+                  <div className="text-[10px] uppercase text-slate-500 mb-1.5">Top Pinned Skills</div>
+                  {feedback.topPinnedSkills.map((s) => (
+                    <div key={s.skill} className="flex justify-between text-slate-300">
+                      <span>{s.skill}</span>
+                      <span className="tabular-nums text-emerald-400">{s.count}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                This report never auto-edits config/scoring.json. Apply approved edits manually, then run Rescore.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

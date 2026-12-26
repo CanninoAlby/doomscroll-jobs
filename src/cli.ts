@@ -1,0 +1,247 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { ensureDirs, getAppPaths, loadConfigs, loadEnvFile } from './config.js';
+import { LeadDatabase } from './db.js';
+import { writeDigests } from './digest.js';
+import { buildFeedbackReport } from './feedback.js';
+import { evaluatePost } from './scorer.js';
+import { probeDmUi } from './scraper/dm-browser.js';
+import { runLoginFlow, runProbeFlow, runScrape } from './scraper/runner.js';
+import { startDashboardServer } from './server.js';
+import type { LeadStatus } from './types.js';
+
+loadEnvFile();
+
+function hasFlag(args: string[], flag: string): boolean {
+  return args.includes(flag);
+}
+
+function getFlagValue(args: string[], flag: string): string | undefined {
+  const idx = args.indexOf(flag);
+  if (idx >= 0 && args[idx + 1]) return args[idx + 1];
+  return undefined;
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2);
+  const command = args[0] ?? 'help';
+  const paths = getAppPaths();
+  ensureDirs(paths);
+  const configs = loadConfigs();
+
+  switch (command) {
+    case 'login': {
+      await runLoginFlow(paths);
+      return;
+    }
+    case 'probe': {
+      await runProbeFlow(paths, configs);
+      return;
+    }
+    case 'probe-dm': {
+      const handle = args[1];
+      if (!handle) {
+        console.error('Usage: probe-dm <@threads_handle>');
+        process.exitCode = 1;
+        return;
+      }
+      await probeDmUi(paths, handle);
+      return;
+    }
+    case 'scrape': {
+      const db = new LeadDatabase(paths.dbPath);
+      try {
+        const summary = await runScrape(paths, configs, db, {
+          headless: hasFlag(args, '--headless') ? true : undefined,
+          debugDump: hasFlag(args, '--debug-dump'),
+        });
+        if (summary.status !== 'completed') {
+          process.exitCode = summary.status === 'paused_auth' ? 2 : summary.status === 'paused_challenge' ? 3 : 1;
+        }
+      } finally {
+        db.close();
+      }
+      return;
+    }
+    case 'seed-fixture': {
+      const fixturePath = path.join(paths.root, 'fixtures', 'pinned-eval.json');
+      const fixture = JSON.parse(fs.readFileSync(fixturePath, 'utf8')) as {
+        positives: Array<{
+          url: string;
+          author: string;
+          tag: string | null;
+          postedAt: string;
+          text: string;
+        }>;
+      };
+      const db = new LeadDatabase(paths.dbPath);
+      try {
+        for (const pin of fixture.positives) {
+          const post = {
+            url: pin.url,
+            author: pin.author,
+            text: pin.text,
+            threadParts: [],
+            links: [],
+            tag: pin.tag,
+            postedAt: pin.postedAt,
+            sourceId: 'fixture-pin',
+          };
+          const ev = evaluatePost(post, configs.profile, configs.scoring);
+          const res = db.upsertLead(post, ev, { dedupeWindowDays: configs.sources.dedupeWindowDays });
+          db.updateLeadStatus(res.id, 'pinned');
+        }
+        const passed = db.listLeads({ sortBy: 'pinScore', sortDir: 'desc' });
+        writeDigests(passed, paths.digestsDir, 'latest');
+        console.log(`[SEED] Seeded ${fixture.positives.length} pinned fixture posts into ${paths.dbPath}`);
+      } finally {
+        db.close();
+      }
+      return;
+    }
+    case 'rescore': {
+      const db = new LeadDatabase(paths.dbPath);
+      try {
+        const all = db.listLeads({ includeExcluded: true, limit: 1000 });
+        for (const lead of all) {
+          const ev = evaluatePost(
+            {
+              url: lead.url,
+              author: lead.author,
+              text: lead.rawText,
+              threadParts: lead.threadParts,
+              links: lead.links,
+              tag: lead.tag,
+              postedAt: lead.postedAt,
+              sourceId: lead.sourceIds[0] ?? 'manual',
+            },
+            configs.profile,
+            configs.scoring
+          );
+          db.updateEvaluation(lead.id, ev);
+        }
+        console.log(`[RESCORE] Updated ${all.length} leads.`);
+      } finally {
+        db.close();
+      }
+      return;
+    }
+    case 'dedupe': {
+      const db = new LeadDatabase(paths.dbPath);
+      try {
+        const res = db.dedupeExistingLeads();
+        console.log(`[DEDUPE] Marked ${res.markedDuplicates} duplicate lead(s) as excluded ('duplicate').`);
+        for (const pair of res.pairs) {
+          console.log(`  kept #${pair.keptId} (@${pair.keptAuthor}) <- dropped #${pair.droppedId} (@${pair.droppedAuthor})`);
+        }
+      } finally {
+        db.close();
+      }
+      return;
+    }
+    case 'list': {
+      const db = new LeadDatabase(paths.dbPath);
+      try {
+        const status = (getFlagValue(args, '--status') ?? 'all') as LeadStatus | 'all';
+        const leads = db.listLeads({ status, limit: Number(getFlagValue(args, '--limit') ?? 30) });
+        if (leads.length === 0) {
+          console.log('No leads found.');
+          return;
+        }
+        console.table(
+          leads.map((l) => ({
+            id: l.id,
+            status: l.status,
+            pin: l.pinScore,
+            cv: l.cvScore,
+            author: `@${l.author}`,
+            roles: l.roles.slice(0, 2).join(', '),
+            location: `${l.location} (${l.workMode})`,
+            apply: l.applyMethods.join('/'),
+          }))
+        );
+      } finally {
+        db.close();
+      }
+      return;
+    }
+    case 'set-status': {
+      const id = Number(args[1]);
+      const status = args[2] as LeadStatus;
+      const valid: LeadStatus[] = ['new', 'pinned', 'applied', 'dismissed'];
+      if (!Number.isFinite(id) || !valid.includes(status)) {
+        console.error('Usage: set-status <id> <new|pinned|applied|dismissed>');
+        process.exitCode = 1;
+        return;
+      }
+      const db = new LeadDatabase(paths.dbPath);
+      try {
+        const updated = db.updateLeadStatus(id, status);
+        console.log(updated ? `[TRIAGE] #${id} -> ${updated.status}` : `Lead #${id} not found.`);
+      } finally {
+        db.close();
+      }
+      return;
+    }
+    case 'digest': {
+      const db = new LeadDatabase(paths.dbPath);
+      try {
+        const leads = db.listLeads({ includeExcluded: false, limit: 500 });
+        const out = writeDigests(leads, paths.digestsDir, 'latest');
+        console.log(`[DIGEST] Wrote:\n  ${out.markdown}\n  ${out.json}\n  ${out.csv}`);
+      } finally {
+        db.close();
+      }
+      return;
+    }
+    case 'feedback': {
+      const db = new LeadDatabase(paths.dbPath);
+      try {
+        const leads = db.listLeads({ includeExcluded: false, limit: 1000 });
+        const report = buildFeedbackReport(leads, configs.scoring);
+        const outPath = path.join(paths.digestsDir, 'feedback-suggestions.json');
+        fs.writeFileSync(outPath, JSON.stringify(report, null, 2), 'utf8');
+        console.log(`[FEEDBACK] Saved manual weight suggestions to ${outPath}`);
+        console.log(JSON.stringify(report.suggestedWeightAdjustments, null, 2));
+      } finally {
+        db.close();
+      }
+      return;
+    }
+    case 'serve': {
+      const db = new LeadDatabase(paths.dbPath);
+      const port = Number(getFlagValue(args, '--port') ?? process.env.DASHBOARD_PORT ?? 4173);
+      const server = startDashboardServer(paths, configs, db, port);
+      const shutdown = () => {
+        server.close(() => {
+          db.close();
+          process.exit(0);
+        });
+      };
+      process.on('SIGINT', shutdown);
+      process.on('SIGTERM', shutdown);
+      return;
+    }
+    default: {
+      console.log(`Thread Scrapper CLI
+Commands:
+  login                               Open Chromium to log into Threads manually (saves persistent profile)
+  probe                               Verify live DOM selectors on first enabled source & dump report
+  probe-dm <@handle>                  Inspect live Threads profile DM buttons/composer (never sends)
+  scrape [--headless] [--debug-dump]  Run configured searches/tags, expand 1/N chains, score, digest
+  seed-fixture                        Seed the 6 pinned eval posts into SQLite to preview dashboard
+  rescore                             Re-score all stored leads after editing config/*.json
+  dedupe                              Deduplicate existing same- & cross-author reposts in SQLite
+  list [--status <st>] [--limit <n>]  Print table of leads
+  set-status <id> <status>            Update lead status (new|pinned|applied|dismissed)
+  digest                              Regenerate digests/digest-latest.{md,json,csv}
+  feedback                            Export suggested scoring.json tweaks from pinned/dismissed leads
+  serve [--port <p>]                  Serve local review dashboard & REST API on 127.0.0.1`);
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error('[ERROR]', err);
+  process.exitCode = 1;
+});
