@@ -984,10 +984,10 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setAutoDismissOpen(true)}
-                    title="Auto-dismiss new leads where Pin score OR CV score is below a threshold"
+                    title="Batch-dismiss new leads where Pin score OR CV score is below a threshold"
                     className="flex items-center gap-1 px-2 py-0.5 rounded border border-rose-500/35 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 text-[11px] font-medium cursor-pointer transition-colors"
                   >
-                    <FilterX className="w-3 h-3" /> Auto Dismiss
+                    <FilterX className="w-3 h-3" /> Batch Dismiss
                   </button>
                 </div>
 
@@ -1103,7 +1103,7 @@ export default function App() {
           }
           void refresh();
           showToast(
-            `Auto-dismissed ${dismissed} lead${dismissed === 1 ? '' : 's'} (${summary})`,
+            `Batch-dismissed ${dismissed} lead${dismissed === 1 ? '' : 's'} (${summary})`,
             ids.length > 0
               ? {
                   label: 'Undo',

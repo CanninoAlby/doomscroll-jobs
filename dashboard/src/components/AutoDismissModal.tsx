@@ -157,7 +157,7 @@ export function AutoDismissModal({
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
           <div className="flex items-center gap-2 font-semibold text-sm text-slate-100">
             <FilterX className="w-4 h-4 text-rose-400" />
-            Auto Dismiss Low-Score Leads
+            Batch Dismiss Low-Score Leads
           </div>
           <button
             type="button"
