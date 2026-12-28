@@ -54,6 +54,10 @@ describe('Safe re-scrape merge & run tracking', () => {
         subject: 'Custom Subject',
         body: 'Custom Body',
       });
+      const firstOpen = db.markLeadOpened(r1.id)!;
+      assert.ok(firstOpen.openedAt, 'openedAt should be set');
+      const secondOpen = db.markLeadOpened(r1.id)!;
+      assert.equal(secondOpen.openedAt, firstOpen.openedAt, 'openedAt should preserve first open timestamp');
 
       // Run 2 sees identical post -> MUST be deduped and NOT marked updated
       const run2 = db.startRun();
@@ -100,6 +104,7 @@ describe('Safe re-scrape merge & run tracking', () => {
       assert.equal(lead.dmDraft, 'My custom DM draft');
       assert.equal(lead.emailSubjectDraft, 'Custom Subject');
       assert.equal(lead.emailBodyDraft, 'Custom Body');
+      assert.equal(lead.openedAt, firstOpen.openedAt);
       assert.equal(lead.firstSeenRunId, run1);
       assert.equal(lead.updatedInRunId, run3);
       assert.deepEqual(lead.applyEmails, ['hr@company.com']);

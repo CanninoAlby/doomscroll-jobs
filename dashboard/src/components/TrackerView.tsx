@@ -1,6 +1,7 @@
 import {
   CheckCircle2,
   ExternalLink,
+  Eye,
   EyeOff,
   Mail,
   MessageSquare,
@@ -21,6 +22,7 @@ interface TrackerViewProps {
   onSearchChange: (val: string) => void;
   onSortChange: (sortBy: 'pinScore' | 'cvScore' | 'postedAt' | 'lastSeenAt') => void;
   onSelect: (lead: LeadRecord) => void;
+  onOpenExternal: (lead: LeadRecord) => void;
   onQuickStatus: (id: number, status: LeadStatus) => void;
 }
 
@@ -42,13 +44,22 @@ interface TrackerCardProps {
   selected: boolean;
   column: 'pinned' | 'applied';
   onSelect: (lead: LeadRecord) => void;
+  onOpenExternal: (lead: LeadRecord) => void;
   onQuickStatus: (id: number, status: LeadStatus) => void;
 }
 
-function TrackerCard({ lead, selected, column, onSelect, onQuickStatus }: TrackerCardProps) {
+function TrackerCard({
+  lead,
+  selected,
+  column,
+  onSelect,
+  onOpenExternal,
+  onQuickStatus,
+}: TrackerCardProps) {
   const postedLabel = formatDate(lead.postedAt);
   const hasDm = Boolean(lead.dmDraft?.trim());
   const hasEmail = Boolean(lead.emailBodyDraft?.trim() || lead.emailSubjectDraft?.trim());
+  const opened = Boolean(lead.openedAt);
 
   return (
     <div
@@ -57,7 +68,7 @@ function TrackerCard({ lead, selected, column, onSelect, onQuickStatus }: Tracke
         selected
           ? 'border-sky-500/70 bg-sky-950/35'
           : 'border-slate-800 bg-slate-900/75 hover:border-slate-700 hover:bg-slate-900'
-      } ${lead.excluded ? 'opacity-75' : ''}`}
+      } ${lead.excluded ? 'opacity-75' : opened && !selected ? 'opacity-80' : ''}`}
     >
       {/* Top row: scores + title + badges */}
       <div className="flex items-start gap-2.5">
@@ -135,6 +146,14 @@ function TrackerCard({ lead, selected, column, onSelect, onQuickStatus }: Tracke
                 excluded{lead.excludeReason ? `: ${lead.excludeReason}` : ''}
               </span>
             )}
+            {opened && lead.openedAt && (
+              <span
+                title={`Opened ${new Date(lead.openedAt).toLocaleString()}`}
+                className="inline-flex items-center gap-0.5 px-1.5 py-0 rounded bg-slate-800 border border-slate-700 text-slate-400"
+              >
+                <Eye className="w-2.5 h-2.5" /> Opened
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -189,7 +208,10 @@ function TrackerCard({ lead, selected, column, onSelect, onQuickStatus }: Tracke
           href={lead.url}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenExternal(lead);
+          }}
           className="ml-auto flex items-center gap-1 px-2 py-1 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:text-sky-300 hover:border-sky-500/40"
         >
           Open <ExternalLink className="w-3 h-3" />
@@ -210,6 +232,7 @@ export function TrackerView({
   onSearchChange,
   onSortChange,
   onSelect,
+  onOpenExternal,
   onQuickStatus,
 }: TrackerViewProps) {
   return (
@@ -297,6 +320,7 @@ export function TrackerView({
                   selected={lead.id === selectedId}
                   column="pinned"
                   onSelect={onSelect}
+                  onOpenExternal={onOpenExternal}
                   onQuickStatus={onQuickStatus}
                 />
               ))
@@ -327,6 +351,7 @@ export function TrackerView({
                   selected={lead.id === selectedId}
                   column="applied"
                   onSelect={onSelect}
+                  onOpenExternal={onOpenExternal}
                   onQuickStatus={onQuickStatus}
                 />
               ))

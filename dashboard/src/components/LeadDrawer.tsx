@@ -41,6 +41,7 @@ interface LeadDrawerProps {
   onClose: () => void;
   onUpdate: (id: number, status: LeadStatus, notes: string) => void;
   onLeadChanged: (lead: LeadRecord) => void;
+  onOpenExternal: (lead: LeadRecord) => void;
 }
 
 export function LeadDrawer({
@@ -49,6 +50,7 @@ export function LeadDrawer({
   onClose,
   onUpdate,
   onLeadChanged,
+  onOpenExternal,
 }: LeadDrawerProps) {
   const [notes, setNotes] = useState('');
   const [draft, setDraft] = useState('');
@@ -351,6 +353,7 @@ export function LeadDrawer({
           href={lead.url}
           target="_blank"
           rel="noreferrer"
+          onClick={() => onOpenExternal(lead)}
           className="ml-auto flex items-center gap-1 px-2.5 py-1 rounded bg-sky-600 text-white hover:bg-sky-500"
         >
           Open <ExternalLink className="w-3 h-3" />

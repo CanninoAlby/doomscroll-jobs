@@ -117,6 +117,13 @@ export async function updateLead(
   return data.lead;
 }
 
+export async function markLeadOpened(id: number): Promise<LeadRecord> {
+  const data = await jsonFetch<{ lead: LeadRecord }>(`/api/leads/${id}/opened`, {
+    method: 'POST',
+  });
+  return data.lead;
+}
+
 export async function triggerRescore(dataset?: DatasetKind): Promise<{ rescored: number }> {
   const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
   return jsonFetch<{ rescored: number }>(`/api/rescore${qs}`, { method: 'POST' });

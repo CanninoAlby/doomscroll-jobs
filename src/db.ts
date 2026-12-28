@@ -75,6 +75,7 @@ interface RawLeadRow {
   updated_in_run_id: number | null;
   first_seen_at: string;
   last_seen_at: string;
+  opened_at: string | null;
 }
 
 interface RawRunRow {
@@ -192,6 +193,7 @@ function mapLeadRow(row: RawLeadRow): LeadRecord {
     updatedInRunId: row.updated_in_run_id ?? null,
     firstSeenAt: row.first_seen_at,
     lastSeenAt: row.last_seen_at,
+    openedAt: row.opened_at ?? null,
   };
 }
 
@@ -297,7 +299,8 @@ export class LeadDatabase {
         last_seen_run_id INTEGER,
         updated_in_run_id INTEGER,
         first_seen_at TEXT NOT NULL,
-        last_seen_at TEXT NOT NULL
+        last_seen_at TEXT NOT NULL,
+        opened_at TEXT
       );
 
       CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status);
@@ -356,6 +359,7 @@ export class LeadDatabase {
       ['first_seen_run_id', 'INTEGER'],
       ['last_seen_run_id', 'INTEGER'],
       ['updated_in_run_id', 'INTEGER'],
+      ['opened_at', 'TEXT'],
     ];
     for (const [colName, colType] of migrations) {
       if (!existingNames.has(colName)) {
@@ -952,6 +956,16 @@ export class LeadDatabase {
       patch.role ?? null,
       id
     );
+    return this.getLead(id);
+  }
+
+  markLeadOpened(id: number): LeadRecord | null {
+    const stmt = this.db.prepare(`
+      UPDATE leads
+      SET opened_at = COALESCE(opened_at, ?)
+      WHERE id = ?
+    `);
+    stmt.run(new Date().toISOString(), id);
     return this.getLead(id);
   }
 

@@ -3,6 +3,7 @@ import {
   ArrowUp,
   CheckCircle2,
   ExternalLink,
+  Eye,
   EyeOff,
   Mail,
   Pin,
@@ -14,6 +15,7 @@ interface LeadTableProps {
   selectedId: number | null;
   highlightRunId: number | null;
   onSelect: (lead: LeadRecord) => void;
+  onOpenExternal: (lead: LeadRecord) => void;
   onQuickStatus: (id: number, status: LeadStatus) => void;
   sortBy: LeadFilters['sortBy'];
   sortDir: LeadFilters['sortDir'];
@@ -45,6 +47,7 @@ export function LeadTable({
   selectedId,
   highlightRunId,
   onSelect,
+  onOpenExternal,
   onQuickStatus,
   sortBy,
   sortDir,
@@ -94,12 +97,13 @@ export function LeadTable({
         <tbody className="divide-y divide-slate-800/80">
           {leads.map((lead) => {
             const selected = lead.id === selectedId;
+            const opened = Boolean(lead.openedAt);
             return (
               <tr
                 key={lead.id}
                 onClick={() => onSelect(lead)}
                 className={`cursor-pointer transition-colors ${
-                  lead.excluded ? 'opacity-50' : ''
+                  lead.excluded ? 'opacity-50' : opened && !selected ? 'opacity-70' : ''
                 } ${selected ? 'bg-sky-950/40' : 'hover:bg-slate-900/80'}`}
               >
                 <td className="py-2 px-2.5">
@@ -143,6 +147,14 @@ export function LeadTable({
                           UPDATED
                         </span>
                       )}
+                    {opened && lead.openedAt && (
+                      <span
+                        title={`Opened ${new Date(lead.openedAt).toLocaleString()}`}
+                        className="shrink-0 inline-flex items-center gap-0.5 px-1 py-0 text-[9px] font-medium rounded bg-slate-800 text-slate-400 border border-slate-700"
+                      >
+                        <Eye className="w-2.5 h-2.5" /> Opened
+                      </span>
+                    )}
                   </div>
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5 truncate">
                     <span>@{lead.author}</span>
@@ -293,6 +305,7 @@ export function LeadTable({
                       href={lead.url}
                       target="_blank"
                       rel="noreferrer"
+                      onClick={() => onOpenExternal(lead)}
                       title="Open on Threads"
                       className="p-1 rounded text-slate-500 hover:text-slate-100 hover:bg-slate-800"
                     >

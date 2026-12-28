@@ -247,6 +247,13 @@ export function startDashboardServer(
         }
       }
 
+      const openedMatch = pathname.match(/^\/api\/leads\/(\d+)\/opened$/);
+      if (openedMatch?.[1] && req.method === 'POST') {
+        const id = Number(openedMatch[1]);
+        const updated = db.markLeadOpened(id);
+        return updated ? sendJson(res, 200, { lead: updated }) : sendJson(res, 404, { error: 'Not found' });
+      }
+
       const dmDraftMatch = pathname.match(/^\/api\/leads\/(\d+)\/dm-draft$/);
       if (dmDraftMatch?.[1]) {
         const id = Number(dmDraftMatch[1]);

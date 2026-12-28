@@ -23,6 +23,7 @@ import {
   fetchRuns,
   fetchStats,
   fetchTracker,
+  markLeadOpened,
   triggerClassify,
   triggerDigest,
   triggerFixLogin,
@@ -366,6 +367,22 @@ export default function App() {
     setTrackerPinned((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
     setTrackerApplied((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
     setSelectedLead((prev) => (prev?.id === updated.id ? updated : prev));
+  };
+
+  const handleMarkOpened = (lead: LeadRecord) => {
+    if (lead.openedAt) return;
+    const optimistic: LeadRecord = { ...lead, openedAt: new Date().toISOString() };
+    handleLeadChanged(optimistic);
+    void markLeadOpened(lead.id)
+      .then((updated) => handleLeadChanged(updated))
+      .catch(() => {
+        // non-fatal; server stays source of truth on next refresh
+      });
+  };
+
+  const handleSelectLead = (lead: LeadRecord) => {
+    setSelectedLead(lead.openedAt ? lead : { ...lead, openedAt: new Date().toISOString() });
+    handleMarkOpened(lead);
   };
 
   const handleUpdateLead = async (id: number, status: LeadStatus, notes?: string) => {
@@ -803,7 +820,8 @@ export default function App() {
             onDatasetFilterChange={setTrackerDatasetFilter}
             onSearchChange={setTrackerSearch}
             onSortChange={setTrackerSortBy}
-            onSelect={setSelectedLead}
+            onSelect={handleSelectLead}
+            onOpenExternal={handleMarkOpened}
             onQuickStatus={(id, status) => void handleUpdateLead(id, status)}
           />
         ) : (
@@ -822,7 +840,8 @@ export default function App() {
               leads={leads}
               selectedId={selectedLead?.id ?? null}
               highlightRunId={highlightRunId}
-              onSelect={setSelectedLead}
+              onSelect={handleSelectLead}
+              onOpenExternal={handleMarkOpened}
               onQuickStatus={(id, status) => void handleUpdateLead(id, status)}
               sortBy={filters.sortBy}
               sortDir={filters.sortDir}
@@ -838,6 +857,7 @@ export default function App() {
             onClose={() => setSelectedLead(null)}
             onUpdate={(id, status, notes) => void handleUpdateLead(id, status, notes)}
             onLeadChanged={handleLeadChanged}
+            onOpenExternal={handleMarkOpened}
           />
         )}
       </div>

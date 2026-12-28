@@ -340,6 +340,7 @@ export interface LeadRecord {
   updatedInRunId: number | null;
   firstSeenAt: string;
   lastSeenAt: string;
+  openedAt: string | null;
 }
 
 export interface RunRecord {

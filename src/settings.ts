@@ -897,5 +897,6 @@ export function buildSamplePreviewLead(profile: ProfileConfig): LeadRecord {
     updatedInRunId: null,
     firstSeenAt: now,
     lastSeenAt: now,
+    openedAt: null,
   };
 }
