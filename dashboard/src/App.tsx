@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BarChart3,
   Download,
+  GalleryVerticalEnd,
   KeyRound,
   Loader2,
   Pin,
@@ -12,6 +13,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Table2,
   Terminal,
   Users,
   X,
@@ -31,6 +33,7 @@ import {
   updateLead,
 } from './api.ts';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
+import { LeadFeed } from './components/LeadFeed.tsx';
 import { LeadTable } from './components/LeadTable.tsx';
 import { ScrapeModal } from './components/ScrapeModal.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
@@ -54,6 +57,20 @@ const UI_STATE_KEY = 'thread-scrapper:ui-state:v1';
 const ACTIVE_VIEW_KEY = 'thread-scrapper:active-view:v1';
 
 type ActiveView = 'search' | 'accounts' | 'tracker' | 'settings';
+type BrowseMode = 'table' | 'feed';
+
+interface ToastState {
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+interface FeedUndoAction {
+  lead: LeadRecord;
+  prevStatus: LeadStatus;
+  prevIndex: number;
+  removedFromQueue: boolean;
+}
 
 function loadActiveView(): ActiveView {
   try {
@@ -87,6 +104,7 @@ interface PersistedUiState {
   filters?: Partial<LeadFilters>;
   sidebarCollapsed?: boolean;
   selectedLeadId?: number | null;
+  browseMode?: BrowseMode;
 }
 
 function loadUiState(): PersistedUiState {
@@ -103,6 +121,7 @@ function saveUiState(state: {
   filters: LeadFilters;
   sidebarCollapsed: boolean;
   selectedLeadId: number | null;
+  browseMode: BrowseMode;
 }): void {
   try {
     window.localStorage.setItem(UI_STATE_KEY, JSON.stringify(state));
@@ -132,6 +151,12 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
     () => Boolean(loadUiState().sidebarCollapsed)
   );
+  const [browseMode, setBrowseMode] = useState<BrowseMode>(
+    () => (loadUiState().browseMode === 'feed' ? 'feed' : 'table')
+  );
+  const [feedActiveId, setFeedActiveId] = useState<number | null>(null);
+  const [feedUndo, setFeedUndo] = useState<FeedUndoAction | null>(null);
+  const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [filters, setFilters] = useState<LeadFilters>(() => ({
     ...INITIAL_FILTERS,
     ...(loadUiState().filters ?? {}),
@@ -153,7 +178,8 @@ export default function App() {
   const [classifySnap, setClassifySnap] = useState<ClassifySnapshot | null>(null);
   const [classifyDismissed, setClassifyDismissed] = useState(false);
   const prevClassifyRunningRef = useRef(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackReport | null>(null);
   const [scrapeOpen, setScrapeOpen] = useState(false);
@@ -162,9 +188,16 @@ export default function App() {
   const prevLockOwnerRef = useRef<ScrapeSnapshot['lockOwner']>('idle');
   const refreshRef = useRef<() => Promise<void>>(async () => {});
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+  const showToast = (msg: string, action?: { label: string; onAction: () => void }) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToast({ message: msg, actionLabel: action?.label, onAction: action?.onAction });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, action ? 5000 : 3000);
   };
 
   const refreshTracker = useCallback(async () => {
@@ -257,8 +290,9 @@ export default function App() {
       filters,
       sidebarCollapsed,
       selectedLeadId: selectedLead?.id ?? null,
+      browseMode,
     });
-  }, [filters, sidebarCollapsed, selectedLead?.id]);
+  }, [filters, sidebarCollapsed, selectedLead?.id, browseMode]);
 
   useEffect(() => {
     const es = new EventSource('/api/scrape/stream');
@@ -311,6 +345,7 @@ export default function App() {
   }, [feedbackOpen, scrapeOpen, selectedLead]);
 
   const handleFilterChange = (patch: Partial<LeadFilters>) => {
+    setFeedUndo(null);
     setFilters((prev) => ({ ...prev, ...patch }));
   };
 
@@ -326,6 +361,8 @@ export default function App() {
     setActiveView(dataset);
     if (dataset === filters.dataset && activeView !== 'tracker' && activeView !== 'settings') return;
     setSelectedLead(null);
+    setFeedActiveId(null);
+    setFeedUndo(null);
     setFilters((prev) => ({
       ...prev,
       dataset,
@@ -385,8 +422,15 @@ export default function App() {
     handleMarkOpened(lead);
   };
 
-  const handleUpdateLead = async (id: number, status: LeadStatus, notes?: string) => {
+  const handleUpdateLead = async (
+    id: number,
+    status: LeadStatus,
+    notes?: string,
+    opts?: { anchorInFeed?: boolean; advanceInFeed?: boolean }
+  ) => {
     try {
+      const prevIdx = leads.findIndex((l) => l.id === id);
+      const prevLead = prevIdx >= 0 ? leads[prevIdx] : null;
       const updated = await updateLead(id, status, notes);
       if (activeView === 'tracker') {
         await refreshTracker();
@@ -395,27 +439,92 @@ export default function App() {
             updated.status === 'pinned' || updated.status === 'applied' ? updated : null
           );
         }
+        showToast(`Lead #${id} marked ${status}`);
       } else {
-        const leavesQueue = filters.status !== 'all' && updated.status !== filters.status;
-        setLeads((prev) =>
-          leavesQueue
-            ? prev.filter((l) => l.id !== id)
-            : prev.map((l) => (l.id === id ? updated : l))
-        );
-        if (selectedLead?.id === id) {
-          setSelectedLead(leavesQueue ? null : updated);
+        const leavesQueue =
+          !opts?.anchorInFeed && filters.status !== 'all' && updated.status !== filters.status;
+        const nextLeads = leavesQueue
+          ? leads.filter((l) => l.id !== id)
+          : leads.map((l) => (l.id === id ? updated : l));
+        setLeads(nextLeads);
+
+        if (opts?.advanceInFeed && prevIdx >= 0) {
+          const nextCandidate = leavesQueue
+            ? nextLeads[Math.min(prevIdx, nextLeads.length - 1)]
+            : nextLeads[prevIdx + 1] ?? nextLeads[prevIdx];
+          setFeedActiveId(nextCandidate?.id ?? null);
         }
+
+        if (selectedLead?.id === id) {
+          setSelectedLead(leavesQueue || opts?.advanceInFeed ? null : updated);
+        }
+
         const [nextStats, trackerData] = await Promise.all([
           fetchStats(filters),
           fetchTracker({ dataset: 'all' }),
         ]);
         setStats(nextStats);
         setTrackerTotalCount(trackerData.pinned.length + trackerData.applied.length);
+
+        if (browseMode === 'feed' && prevLead && prevLead.status !== updated.status) {
+          const undoPayload: FeedUndoAction = {
+            lead: prevLead,
+            prevStatus: prevLead.status,
+            prevIndex: prevIdx,
+            removedFromQueue: leavesQueue,
+          };
+          setFeedUndo(undoPayload);
+          showToast(`Lead #${id} marked ${status}`, {
+            label: 'Undo (Z)',
+            onAction: () => {
+              void handleUndoFeedAction(undoPayload);
+            },
+          });
+        } else {
+          showToast(`Lead #${id} marked ${status}`);
+        }
       }
-      showToast(`Lead #${id} marked ${status}`);
     } catch (err) {
       showToast(`Update failed: ${(err as Error).message}`);
     }
+  };
+
+  const handleUndoFeedAction = async (target?: FeedUndoAction) => {
+    const action = target ?? feedUndo;
+    if (!action) return;
+    setFeedUndo(null);
+    try {
+      const restored = await updateLead(action.lead.id, action.prevStatus);
+      setLeads((prev) => {
+        if (prev.some((l) => l.id === restored.id)) {
+          return prev.map((l) => (l.id === restored.id ? restored : l));
+        }
+        const copy = [...prev];
+        const insertAt = Math.max(0, Math.min(action.prevIndex, copy.length));
+        copy.splice(insertAt, 0, restored);
+        return copy;
+      });
+      setFeedActiveId(restored.id);
+      const [nextStats, trackerData] = await Promise.all([
+        fetchStats(filters),
+        fetchTracker({ dataset: 'all' }),
+      ]);
+      setStats(nextStats);
+      setTrackerTotalCount(trackerData.pinned.length + trackerData.applied.length);
+      showToast(`Restored lead #${restored.id} to ${action.prevStatus}`);
+    } catch (err) {
+      showToast(`Undo failed: ${(err as Error).message}`);
+    }
+  };
+
+  const handleSwitchBrowseMode = (mode: BrowseMode) => {
+    if (mode === browseMode) return;
+    if (mode === 'feed') {
+      const initialId = selectedLead?.id ?? leads[0]?.id ?? null;
+      setFeedActiveId(initialId);
+      setSelectedLead(null);
+    }
+    setBrowseMode(mode);
   };
 
   const handleRescore = async () => {
@@ -836,17 +945,107 @@ export default function App() {
               profileSummary={profileSummary}
             />
 
-            <LeadTable
-              leads={leads}
-              selectedId={selectedLead?.id ?? null}
-              highlightRunId={highlightRunId}
-              onSelect={handleSelectLead}
-              onOpenExternal={handleMarkOpened}
-              onQuickStatus={(id, status) => void handleUpdateLead(id, status)}
-              sortBy={filters.sortBy}
-              sortDir={filters.sortDir}
-              onSort={handleSort}
-            />
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+              {/* Table / Feed View Switcher Bar */}
+              <div className="h-9 shrink-0 border-b border-slate-800 bg-slate-900/70 px-3 flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex items-center rounded border border-slate-700 bg-slate-950 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchBrowseMode('table')}
+                      className={`flex items-center gap-1.5 px-2 py-0.5 rounded cursor-pointer transition-colors ${
+                        browseMode === 'table'
+                          ? 'bg-slate-800 text-slate-100 font-medium'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Table2 className="w-3.5 h-3.5" /> Table
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchBrowseMode('feed')}
+                      className={`flex items-center gap-1.5 px-2 py-0.5 rounded cursor-pointer transition-colors ${
+                        browseMode === 'feed'
+                          ? 'bg-sky-600 text-white font-medium'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <GalleryVerticalEnd className="w-3.5 h-3.5" /> Feed
+                    </button>
+                  </div>
+                  <span className="text-[11px] text-slate-400 tabular-nums">
+                    {leads.length} lead{leads.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+
+                {browseMode === 'feed' && (
+                  <div className="hidden lg:flex items-center gap-2.5 text-[10px] text-slate-400">
+                    <span>
+                      <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">↑↓</kbd> Job
+                    </span>
+                    <span>
+                      <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">←→</kbd> Poster
+                    </span>
+                    <span>
+                      <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">P</kbd> Pin
+                    </span>
+                    <span>
+                      <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">D</kbd> Dismiss
+                    </span>
+                    <span>
+                      <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">O</kbd> Thread
+                    </span>
+                    <span>
+                      <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">↵</kbd> Detail
+                    </span>
+                    <span>
+                      <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">Z</kbd> Undo
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {browseMode === 'table' ? (
+                <LeadTable
+                  leads={leads}
+                  selectedId={selectedLead?.id ?? null}
+                  highlightRunId={highlightRunId}
+                  onSelect={handleSelectLead}
+                  onOpenExternal={handleMarkOpened}
+                  onQuickStatus={(id, status) => void handleUpdateLead(id, status)}
+                  sortBy={filters.sortBy}
+                  sortDir={filters.sortDir}
+                  onSort={handleSort}
+                />
+              ) : (
+                <LeadFeed
+                  leads={leads}
+                  activeId={feedActiveId}
+                  highlightRunId={highlightRunId}
+                  drawerOpen={Boolean(selectedLead)}
+                  shortcutsPaused={feedbackOpen || scrapeOpen || drawerExpanded}
+                  canUndo={Boolean(feedUndo)}
+                  onActiveChange={setFeedActiveId}
+                  onPinToggle={(lead) =>
+                    void handleUpdateLead(
+                      lead.id,
+                      lead.status === 'pinned' ? 'new' : 'pinned',
+                      undefined,
+                      { anchorInFeed: true }
+                    )
+                  }
+                  onDismiss={(lead) =>
+                    void handleUpdateLead(lead.id, 'dismissed', undefined, {
+                      advanceInFeed: true,
+                    })
+                  }
+                  onOpenDetail={handleSelectLead}
+                  onOpenThread={handleMarkOpened}
+                  onUndo={() => void handleUndoFeedAction()}
+                  onCloseDrawer={() => setSelectedLead(null)}
+                />
+              )}
+            </div>
           </>
         )}
 
@@ -855,9 +1054,16 @@ export default function App() {
             lead={selectedLead}
             browserBusyReason={browserBusyReason}
             onClose={() => setSelectedLead(null)}
-            onUpdate={(id, status, notes) => void handleUpdateLead(id, status, notes)}
+            onUpdate={(id, status, notes) =>
+              void handleUpdateLead(id, status, notes, {
+                anchorInFeed:
+                  browseMode === 'feed' && (status === 'pinned' || status === 'new'),
+                advanceInFeed: browseMode === 'feed' && status === 'dismissed',
+              })
+            }
             onLeadChanged={handleLeadChanged}
             onOpenExternal={handleMarkOpened}
+            onExpandedChange={setDrawerExpanded}
           />
         )}
       </div>
@@ -872,8 +1078,19 @@ export default function App() {
 
       {/* Non-shifting floating toast */}
       {toast && (
-        <div className="fixed bottom-4 right-4 z-[60] px-3 py-2 rounded-md border border-sky-500/40 bg-slate-900/95 shadow-lg text-xs text-sky-200">
-          {toast}
+        <div className="fixed bottom-4 right-4 z-[60] px-3 py-2 rounded-md border border-sky-500/40 bg-slate-900/95 shadow-lg text-xs text-sky-200 flex items-center gap-3">
+          <span>{toast.message}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              onClick={() => {
+                toast.onAction?.();
+              }}
+              className="px-2 py-0.5 rounded bg-sky-600 text-white hover:bg-sky-500 font-medium cursor-pointer"
+            >
+              {toast.actionLabel}
+            </button>
+          )}
         </div>
       )}
 

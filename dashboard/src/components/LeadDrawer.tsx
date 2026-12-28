@@ -42,6 +42,7 @@ interface LeadDrawerProps {
   onUpdate: (id: number, status: LeadStatus, notes: string) => void;
   onLeadChanged: (lead: LeadRecord) => void;
   onOpenExternal: (lead: LeadRecord) => void;
+  onExpandedChange?: (expanded: boolean) => void;
 }
 
 export function LeadDrawer({
@@ -51,6 +52,7 @@ export function LeadDrawer({
   onUpdate,
   onLeadChanged,
   onOpenExternal,
+  onExpandedChange,
 }: LeadDrawerProps) {
   const [notes, setNotes] = useState('');
   const [draft, setDraft] = useState('');
@@ -73,6 +75,10 @@ export function LeadDrawer({
   const [perRoleScores, setPerRoleScores] = useState<PerRoleCvFitItem[]>([]);
 
   const toggleExpanded = () => setExpanded((prev) => !prev);
+
+  useEffect(() => {
+    onExpandedChange?.(Boolean(lead) && expanded);
+  }, [lead, expanded, onExpandedChange]);
   const [autoLlm, setAutoLlm] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem('thread-scrapper:auto-llm') === 'true';
@@ -931,6 +937,7 @@ export function LeadDrawer({
       {/* Full-Poster Lightbox Viewer */}
       {posterIndex !== null && lead.mediaUrls[posterIndex] && (
         <div
+          data-poster-lightbox="true"
           className="fixed inset-0 z-[70] bg-slate-950/92 backdrop-blur-xs flex flex-col"
           onClick={(e) => {
             if (e.target === e.currentTarget) {
