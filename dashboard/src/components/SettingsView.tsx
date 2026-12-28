@@ -66,33 +66,45 @@ const PIN_WEIGHT_META: Record<
   keyof ScoringConfig['pinWeights'],
   { label: string; hint: string }
 > = {
-  hiringIntent: { label: 'Hiring Intent', hint: 'Post clearly says hiring / loker' },
-  roleMatch: { label: 'Dev / Eng Role Match', hint: 'Matches a tech role rule' },
-  fullStackWebBoost: { label: 'Boosted Role Bonus', hint: 'Priority "boost" roles' },
-  locationOrRemote: { label: 'Location / Remote', hint: 'Known city or remote' },
-  applyChannel: { label: 'Apply Channel', hint: 'Has DM, form, email, or ATS' },
-  structuredDetails: { label: 'Structured Details', hint: 'Salary, exp, edu, or stack' },
-  preferredTag: { label: 'Preferred Tag', hint: 'Matches preferred tag list' },
-  nonDevRolePenalty: { label: 'Non-Dev Penalty', hint: 'Negative points if non-dev' },
+  hiringIntent: { label: 'Clearly Hiring', hint: 'Post says hiring / loker' },
+  roleMatch: { label: 'Tech Job Title', hint: 'Matches a tech role below' },
+  fullStackWebBoost: { label: 'Top-Choice Role Bonus', hint: 'Extra pts for priority roles' },
+  locationOrRemote: { label: 'Location or Remote', hint: 'Mentions a city or remote' },
+  applyChannel: { label: 'Clear Way to Apply', hint: 'Has DM, form, email, or link' },
+  structuredDetails: { label: 'Detailed Post', hint: 'Lists pay, exp, degree, or stack' },
+  preferredTag: { label: 'Favorite Tag', hint: 'Uses a tag from your list' },
+  nonDevRolePenalty: { label: 'Non-Tech Penalty', hint: 'Subtracts pts for non-tech' },
 };
 
 const CV_WEIGHT_META: Record<
   keyof ScoringConfig['cvWeights'],
   { label: string; hint: string }
 > = {
-  remoteBonus: { label: 'Remote Friendly', hint: 'No relocation needed' },
-  homeOrEastJavaBonus: { label: 'Home / Preferred City', hint: 'Local area match' },
-  domesticIndonesiaBonus: { label: 'Domestic City', hint: 'Requires relocation' },
-  coreSkillPerHit: { label: 'Core Skill (per hit)', hint: 'Each matched core skill' },
-  coreSkillCap: { label: 'Core Skill Cap', hint: 'Max total core skill pts' },
-  secondarySkillPerHit: { label: 'Secondary Skill (per hit)', hint: 'Each secondary skill' },
-  secondarySkillCap: { label: 'Secondary Skill Cap', hint: 'Max secondary skill pts' },
-  roleAffinityFullStackBackend: { label: 'High-Affinity Role', hint: 'Full-stack / BE / .NET / SWE' },
-  roleAffinityOtherDev: { label: 'Other Dev / Eng Role', hint: 'Adjacent tech role' },
-  experienceFitBonus: { label: 'Experience Match', hint: 'Meets years requirement' },
-  gpaClearBonus: { label: 'GPA Clears Floor', hint: 'GPA >= posted minimum' },
-  englishRemoteBonus: { label: 'English Remote Bonus', hint: 'Global remote + English' },
+  remoteBonus: { label: 'Remote Job', hint: 'No need to relocate' },
+  homeOrEastJavaBonus: { label: 'Your City / Nearby', hint: 'Matches home or preferred city' },
+  domesticIndonesiaBonus: { label: 'Other City in Country', hint: 'May require relocating' },
+  coreSkillPerHit: { label: 'Each Core Skill Found', hint: 'Points per main skill matched' },
+  coreSkillCap: { label: 'Max Core Skill Points', hint: 'Limit from main skills total' },
+  secondarySkillPerHit: { label: 'Each Bonus Skill Found', hint: 'Points per extra skill matched' },
+  secondarySkillCap: { label: 'Max Bonus Skill Points', hint: 'Limit from extra skills total' },
+  roleAffinityFullStackBackend: { label: 'Best-Fit Role', hint: 'Full-stack / Backend / .NET / SWE' },
+  roleAffinityOtherDev: { label: 'Other Tech Role', hint: 'Related tech/engineering job' },
+  experienceFitBonus: { label: 'Matches Your Experience', hint: 'Within your years of exp' },
+  gpaClearBonus: { label: 'Meets GPA Requirement', hint: 'Your GPA is high enough' },
+  englishRemoteBonus: { label: 'English Remote Bonus', hint: 'Global remote job in English' },
 };
+
+const APPLY_CHANNEL_META: Record<'dm' | 'form' | 'email' | 'ats', string> = {
+  dm: 'Direct Message (DM)',
+  form: 'Application Form (Google Forms, etc.)',
+  email: 'Email Address',
+  ats: 'Job Site / Portal (LinkedIn, Glints, etc.)',
+};
+
+function fmtSeconds(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms)) return '';
+  return `${(ms / 1000).toFixed(ms % 1000 === 0 ? 0 : 1)}s`;
+}
 
 const ANGLE_KEYS: Array<{ key: 'ai' | 'mobile' | 'backend' | 'enterprise' | 'web'; label: string }> = [
   { key: 'ai', label: 'AI / Automation' },
@@ -518,11 +530,11 @@ export function SettingsView({
   };
 
   const NAV_ITEMS: Array<{ id: SettingsSection; label: string; sub: string; icon: typeof Search }> = [
-    { id: 'scraper', label: 'Scraper & Sources', sub: 'sources.json', icon: Globe },
-    { id: 'accounts', label: 'Account Discovery', sub: 'accounts.json', icon: Users },
-    { id: 'dm', label: 'DM & Email Drafts', sub: 'dm-profile.local.json', icon: Mail },
-    { id: 'scoring', label: 'CV Profile & Scoring', sub: 'profile & scoring.json', icon: UserCheck },
-    { id: 'llm', label: 'LLM & Runtime', sub: '.env', icon: Cpu },
+    { id: 'scraper', label: 'Search & Feeds', sub: 'What & how far to search', icon: Globe },
+    { id: 'accounts', label: 'Hiring Accounts', sub: 'Rules for finding accounts', icon: Users },
+    { id: 'dm', label: 'DM & Email Drafts', sub: 'Your bio & message style', icon: Mail },
+    { id: 'scoring', label: 'CV Profile & Scoring', sub: 'Skills & job ranking', icon: UserCheck },
+    { id: 'llm', label: 'AI & Browser', sub: 'AI helper & window mode', icon: Cpu },
   ];
 
   if (loading) {
@@ -637,129 +649,142 @@ export function SettingsView({
           {section === 'scraper' && (
             <div className="space-y-4">
               <div>
-                <h2 className="text-sm font-semibold text-slate-100">Scraper &amp; Sources</h2>
+                <h2 className="text-sm font-semibold text-slate-100">Search &amp; Feeds</h2>
                 <p className="text-xs text-slate-400">
-                  Tune search/tag scrape caps, pacing delays, and enabled Threads search feeds (<code className="text-slate-300">config/sources.json</code>).
+                  Choose which Threads searches to run, how far back to check, and how fast to browse so your account stays safe.
                 </p>
               </div>
 
               <ErrorBox errors={errors.scraper} />
 
-              <div className="rounded border border-slate-800 bg-slate-900/70 p-4 grid grid-cols-3 gap-3">
-                <Field label="Lookback Days" hint="1–365">
-                  <NumberInput
-                    value={sources.lookbackDays}
-                    min={1}
-                    max={365}
-                    onChange={(v) => {
-                      setSources({ ...sources, lookbackDays: v ?? 30 });
-                      markDirty('scraper');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Scrolls / Source" hint="1–500">
-                  <NumberInput
-                    value={sources.maxScrollsPerSource}
-                    min={1}
-                    max={500}
-                    onChange={(v) => {
-                      setSources({ ...sources, maxScrollsPerSource: v ?? 30 });
-                      markDirty('scraper');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Thread Expansions / Run" hint="0–500">
-                  <NumberInput
-                    value={sources.maxThreadExpansionsPerRun}
-                    min={0}
-                    max={500}
-                    onChange={(v) => {
-                      setSources({ ...sources, maxThreadExpansionsPerRun: v ?? 60 });
-                      markDirty('scraper');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Accepted / Source" hint="optional">
-                  <NumberInput
-                    value={sources.maxAcceptedPerSource}
-                    min={0}
-                    max={2000}
-                    allowBlank
-                    placeholder="unlimited"
-                    onChange={(v) => {
-                      setSources({ ...sources, maxAcceptedPerSource: v });
-                      markDirty('scraper');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Posts / Source" hint="optional">
-                  <NumberInput
-                    value={sources.maxPostsPerSource}
-                    min={0}
-                    max={5000}
-                    allowBlank
-                    placeholder="unlimited"
-                    onChange={(v) => {
-                      setSources({ ...sources, maxPostsPerSource: v });
-                      markDirty('scraper');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Posts Since Accepted" hint="early stop">
-                  <NumberInput
-                    value={sources.maxPostsSinceLastAccepted}
-                    min={0}
-                    max={2000}
-                    allowBlank
-                    onChange={(v) => {
-                      setSources({ ...sources, maxPostsSinceLastAccepted: v });
-                      markDirty('scraper');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Consecutive Old Posts">
-                  <NumberInput
-                    value={sources.maxConsecutiveOldPosts}
-                    min={0}
-                    max={500}
-                    allowBlank
-                    onChange={(v) => {
-                      setSources({ ...sources, maxConsecutiveOldPosts: v });
-                      markDirty('scraper');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Consecutive Existing Posts">
-                  <NumberInput
-                    value={sources.maxConsecutiveExistingPosts}
-                    min={0}
-                    max={500}
-                    allowBlank
-                    onChange={(v) => {
-                      setSources({ ...sources, maxConsecutiveExistingPosts: v });
-                      markDirty('scraper');
-                    }}
-                  />
-                </Field>
-                <Field label="Dedupe Window Days" hint="0–365">
-                  <NumberInput
-                    value={sources.dedupeWindowDays}
-                    min={0}
-                    max={365}
-                    onChange={(v) => {
-                      setSources({ ...sources, dedupeWindowDays: v ?? 14 });
-                      markDirty('scraper');
-                    }}
-                  />
-                </Field>
+              <div className="rounded border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  How Much to Collect
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <Field label="Days to Look Back" hint="e.g. 30 = past month">
+                    <NumberInput
+                      value={sources.lookbackDays}
+                      min={1}
+                      max={365}
+                      onChange={(v) => {
+                        setSources({ ...sources, lookbackDays: v ?? 30 });
+                        markDirty('scraper');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Scroll Limit per Feed" hint="more = deeper, slower">
+                    <NumberInput
+                      value={sources.maxScrollsPerSource}
+                      min={1}
+                      max={500}
+                      onChange={(v) => {
+                        setSources({ ...sources, maxScrollsPerSource: v ?? 30 });
+                        markDirty('scraper');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Threads to Open (Replies)" hint="reads full 1/N posts">
+                    <NumberInput
+                      value={sources.maxThreadExpansionsPerRun}
+                      min={0}
+                      max={500}
+                      onChange={(v) => {
+                        setSources({ ...sources, maxThreadExpansionsPerRun: v ?? 60 });
+                        markDirty('scraper');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Stop After N Good Jobs" hint="blank = no limit">
+                    <NumberInput
+                      value={sources.maxAcceptedPerSource}
+                      min={0}
+                      max={2000}
+                      allowBlank
+                      placeholder="No limit"
+                      onChange={(v) => {
+                        setSources({ ...sources, maxAcceptedPerSource: v });
+                        markDirty('scraper');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Max Posts Checked / Feed" hint="blank = no limit">
+                    <NumberInput
+                      value={sources.maxPostsPerSource}
+                      min={0}
+                      max={5000}
+                      allowBlank
+                      placeholder="No limit"
+                      onChange={(v) => {
+                        setSources({ ...sources, maxPostsPerSource: v });
+                        markDirty('scraper');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Stop If Feed Goes Cold" hint="irrelevant posts in a row">
+                    <NumberInput
+                      value={sources.maxPostsSinceLastAccepted}
+                      min={0}
+                      max={2000}
+                      allowBlank
+                      placeholder="No limit"
+                      onChange={(v) => {
+                        setSources({ ...sources, maxPostsSinceLastAccepted: v });
+                        markDirty('scraper');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Stop After Old Posts" hint="too-old posts in a row">
+                    <NumberInput
+                      value={sources.maxConsecutiveOldPosts}
+                      min={0}
+                      max={500}
+                      allowBlank
+                      placeholder="No limit"
+                      onChange={(v) => {
+                        setSources({ ...sources, maxConsecutiveOldPosts: v });
+                        markDirty('scraper');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Stop After Saved Posts" hint="already-seen in a row">
+                    <NumberInput
+                      value={sources.maxConsecutiveExistingPosts}
+                      min={0}
+                      max={500}
+                      allowBlank
+                      placeholder="No limit"
+                      onChange={(v) => {
+                        setSources({ ...sources, maxConsecutiveExistingPosts: v });
+                        markDirty('scraper');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Hide Duplicate Reposts" hint="days window (0 = off)">
+                    <NumberInput
+                      value={sources.dedupeWindowDays}
+                      min={0}
+                      max={365}
+                      onChange={(v) => {
+                        setSources({ ...sources, dedupeWindowDays: v ?? 14 });
+                        markDirty('scraper');
+                      }}
+                    />
+                  </Field>
+                </div>
               </div>
 
               <div className="rounded border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Pacing Delays (ms)
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Browsing Speed &amp; Safety Pauses
+                  </div>
+                  <span className="text-[10px] text-slate-500">
+                    In milliseconds (1000 = 1 second). Slower pauses help avoid rate limits.
+                  </span>
                 </div>
                 <div className="grid grid-cols-4 gap-3">
-                  <Field label="Min Delay">
+                  <Field label="Min Pause" hint={fmtSeconds(sources.pacing.minDelayMs)}>
                     <NumberInput
                       value={sources.pacing.minDelayMs}
                       min={0}
@@ -774,7 +799,7 @@ export function SettingsView({
                       }}
                     />
                   </Field>
-                  <Field label="Max Delay">
+                  <Field label="Max Pause" hint={fmtSeconds(sources.pacing.maxDelayMs)}>
                     <NumberInput
                       value={sources.pacing.maxDelayMs}
                       min={0}
@@ -789,7 +814,7 @@ export function SettingsView({
                       }}
                     />
                   </Field>
-                  <Field label="Scroll Wait">
+                  <Field label="Wait After Scroll" hint={fmtSeconds(sources.pacing.scrollWaitMs)}>
                     <NumberInput
                       value={sources.pacing.scrollWaitMs}
                       min={0}
@@ -804,7 +829,7 @@ export function SettingsView({
                       }}
                     />
                   </Field>
-                  <Field label="Between Sources">
+                  <Field label="Pause Between Feeds" hint={fmtSeconds(sources.pacing.betweenSourcesMs)}>
                     <NumberInput
                       value={sources.pacing.betweenSourcesMs}
                       min={0}
@@ -824,16 +849,30 @@ export function SettingsView({
 
               <div className="rounded border border-slate-800 bg-slate-900/70 p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Sources ({sources.sources.length})
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      Search Feeds ({sources.sources.length})
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      Check the box on the left to enable a search. &quot;Recent only&quot; skips older posts automatically.
+                    </div>
                   </div>
                   <button
                     type="button"
                     onClick={addSource}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded border border-slate-700 bg-slate-950 text-xs text-slate-200 hover:bg-slate-800 cursor-pointer"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded border border-slate-700 bg-slate-950 text-xs text-slate-200 hover:bg-slate-800 cursor-pointer shrink-0"
                   >
-                    <Plus className="w-3.5 h-3.5" /> Add Source
+                    <Plus className="w-3.5 h-3.5" /> Add Feed
                   </button>
+                </div>
+                <div className="grid grid-cols-[auto_150px_90px_1fr_1fr_auto_auto] gap-2 px-2.5 text-[10px] text-slate-500">
+                  <span className="w-3.5">On</span>
+                  <span>Short ID</span>
+                  <span>Kind</span>
+                  <span>Name</span>
+                  <span>Search text or hashtag</span>
+                  <span>Recent only</span>
+                  <span className="w-5" />
                 </div>
                 <div className="space-y-2">
                   {sources.sources.map((src, idx) => (
@@ -847,13 +886,13 @@ export function SettingsView({
                           checked={src.enabled}
                           onChange={(e) => updateSource(idx, { enabled: e.target.checked })}
                           className="accent-sky-500 cursor-pointer"
-                          title="Enabled"
+                          title="Turn this feed on or off"
                         />
                         <input
                           type="text"
                           value={src.id}
                           onChange={(e) => updateSource(idx, { id: e.target.value })}
-                          placeholder="source-id"
+                          placeholder="short-id"
                           className={`${INPUT_CLS} font-mono text-[11px]`}
                         />
                         <select
@@ -863,25 +902,25 @@ export function SettingsView({
                           }
                           className={INPUT_CLS}
                         >
-                          <option value="search">search</option>
-                          <option value="tag">tag</option>
+                          <option value="search">Search</option>
+                          <option value="tag">Hashtag</option>
                         </select>
                         <input
                           type="text"
                           value={src.label}
                           onChange={(e) => updateSource(idx, { label: e.target.value })}
-                          placeholder="Display label"
+                          placeholder="Display name"
                           className={INPUT_CLS}
                         />
                         <input
                           type="text"
                           value={src.query}
                           onChange={(e) => updateSource(idx, { query: e.target.value })}
-                          placeholder="Search query or tag"
+                          placeholder="e.g. hiring developer"
                           className={INPUT_CLS}
                         />
                         <label
-                          title="Include Threads after:YYYY-MM-DD operator for incremental search"
+                          title="Limit search to posts newer than your cutoff date"
                           className="flex items-center gap-1 text-[10px] text-slate-400 whitespace-nowrap cursor-pointer"
                         >
                           <input
@@ -890,13 +929,13 @@ export function SettingsView({
                             onChange={(e) => updateSource(idx, { useAfterDate: e.target.checked })}
                             className="accent-emerald-500"
                           />
-                          after:
+                          Recent
                         </label>
                         <button
                           type="button"
                           onClick={() => removeSource(idx)}
                           className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
-                          title="Remove source"
+                          title="Remove feed"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -904,14 +943,14 @@ export function SettingsView({
                       {src.type === 'tag' && (
                         <div className="pl-6 flex items-center gap-2">
                           <span className="text-[10px] text-slate-500 whitespace-nowrap">
-                            Threads tag_id (optional):
+                            Threads tag ID (optional — only if copied from a Threads tag URL):
                           </span>
                           <input
                             type="text"
                             value={src.tagId ?? ''}
                             onChange={(e) => updateSource(idx, { tagId: e.target.value })}
-                            placeholder="Numeric tag_id from Threads URL (if any)"
-                            className={`${INPUT_CLS} max-w-xs font-mono text-[11px] py-1`}
+                            placeholder="Optional number"
+                            className={`${INPUT_CLS} max-w-[180px] font-mono text-[11px] py-1`}
                           />
                         </div>
                       )}
@@ -938,97 +977,111 @@ export function SettingsView({
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-100">Account Discovery &amp; Limits</h2>
+                  <h2 className="text-sm font-semibold text-slate-100">Hiring Accounts</h2>
                   <p className="text-xs text-slate-400">
-                    Configure curated account scraping limits and discovery criteria (<code className="text-slate-300">config/accounts.json</code>).
+                    Set limits for checking your saved job-posting accounts and rules for suggesting new ones.
                   </p>
                 </div>
                 <div className="rounded border border-slate-800 bg-slate-900 px-3 py-1.5 text-[11px] text-slate-300 shrink-0 tabular-nums">
-                  Curated accounts: <strong className="text-violet-300">{data.enabledAccountCount}</strong> / {data.curatedAccountCount} enabled (managed in Fetch Job Posts)
+                  Saved accounts: <strong className="text-violet-300">{data.enabledAccountCount}</strong> / {data.curatedAccountCount} turned on
                 </div>
               </div>
 
               <ErrorBox errors={errors.accounts} />
 
-              <div className="rounded border border-slate-800 bg-slate-900/70 p-4 grid grid-cols-3 gap-3">
-                <Field label="Lookback Days" hint="1–365">
-                  <NumberInput
-                    value={accounts.lookbackDays}
-                    min={1}
-                    max={365}
-                    onChange={(v) => {
-                      setAccounts({ ...accounts, lookbackDays: v ?? 30 });
-                      markDirty('accounts');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Scrolls / Account" hint="1–500">
-                  <NumberInput
-                    value={accounts.maxScrollsPerAccount}
-                    min={1}
-                    max={500}
-                    onChange={(v) => {
-                      setAccounts({ ...accounts, maxScrollsPerAccount: v ?? 40 });
-                      markDirty('accounts');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Accepted / Account" hint="0 = unlimited">
-                  <NumberInput
-                    value={accounts.maxAcceptedPerAccount}
-                    min={0}
-                    max={5000}
-                    allowBlank
-                    onChange={(v) => {
-                      setAccounts({ ...accounts, maxAcceptedPerAccount: v });
-                      markDirty('accounts');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Root Posts / Account" hint="optional">
-                  <NumberInput
-                    value={accounts.maxRootPostsPerAccount}
-                    min={0}
-                    max={5000}
-                    allowBlank
-                    onChange={(v) => {
-                      setAccounts({ ...accounts, maxRootPostsPerAccount: v });
-                      markDirty('accounts');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Consecutive Old Posts">
-                  <NumberInput
-                    value={accounts.maxConsecutiveOldPosts}
-                    min={0}
-                    max={500}
-                    allowBlank
-                    onChange={(v) => {
-                      setAccounts({ ...accounts, maxConsecutiveOldPosts: v });
-                      markDirty('accounts');
-                    }}
-                  />
-                </Field>
-                <Field label="Max Consecutive Existing Posts">
-                  <NumberInput
-                    value={accounts.maxConsecutiveExistingPosts}
-                    min={0}
-                    max={500}
-                    allowBlank
-                    onChange={(v) => {
-                      setAccounts({ ...accounts, maxConsecutiveExistingPosts: v });
-                      markDirty('accounts');
-                    }}
-                  />
-                </Field>
+              <div className="rounded border border-slate-800 bg-slate-900/70 p-4 space-y-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Limits per Account
+                </div>
+                <div className="grid grid-cols-3 gap-3">
+                  <Field label="Days to Look Back" hint="e.g. 30 = past month">
+                    <NumberInput
+                      value={accounts.lookbackDays}
+                      min={1}
+                      max={365}
+                      onChange={(v) => {
+                        setAccounts({ ...accounts, lookbackDays: v ?? 30 });
+                        markDirty('accounts');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Scroll Limit / Account" hint="more = deeper, slower">
+                    <NumberInput
+                      value={accounts.maxScrollsPerAccount}
+                      min={1}
+                      max={500}
+                      onChange={(v) => {
+                        setAccounts({ ...accounts, maxScrollsPerAccount: v ?? 40 });
+                        markDirty('accounts');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Stop After N Good Jobs" hint="blank = no limit">
+                    <NumberInput
+                      value={accounts.maxAcceptedPerAccount}
+                      min={0}
+                      max={5000}
+                      allowBlank
+                      placeholder="No limit"
+                      onChange={(v) => {
+                        setAccounts({ ...accounts, maxAcceptedPerAccount: v });
+                        markDirty('accounts');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Max Main Posts Checked" hint="blank = no limit">
+                    <NumberInput
+                      value={accounts.maxRootPostsPerAccount}
+                      min={0}
+                      max={5000}
+                      allowBlank
+                      placeholder="No limit"
+                      onChange={(v) => {
+                        setAccounts({ ...accounts, maxRootPostsPerAccount: v });
+                        markDirty('accounts');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Stop After Old Posts" hint="too-old posts in a row">
+                    <NumberInput
+                      value={accounts.maxConsecutiveOldPosts}
+                      min={0}
+                      max={500}
+                      allowBlank
+                      placeholder="No limit"
+                      onChange={(v) => {
+                        setAccounts({ ...accounts, maxConsecutiveOldPosts: v });
+                        markDirty('accounts');
+                      }}
+                    />
+                  </Field>
+                  <Field label="Stop After Saved Posts" hint="already-seen in a row">
+                    <NumberInput
+                      value={accounts.maxConsecutiveExistingPosts}
+                      min={0}
+                      max={500}
+                      allowBlank
+                      placeholder="No limit"
+                      onChange={(v) => {
+                        setAccounts({ ...accounts, maxConsecutiveExistingPosts: v });
+                        markDirty('accounts');
+                      }}
+                    />
+                  </Field>
+                </div>
               </div>
 
               <div className="rounded border border-slate-800 bg-slate-900/70 p-4 space-y-4">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Discovery Criteria
+                <div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    When to Suggest a New Account
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    Used when you click &quot;Find Accounts&quot; to spot active recruiters or job boards.
+                  </div>
                 </div>
                 <div className="grid grid-cols-5 gap-3">
-                  <Field label="Min Followers">
+                  <Field label="Min Followers" hint="skip tiny accounts">
                     <NumberInput
                       value={accounts.discovery.minFollowers}
                       min={0}
@@ -1043,7 +1096,10 @@ export function SettingsView({
                       }}
                     />
                   </Field>
-                  <Field label="Min Job Ratio" hint="0–1">
+                  <Field
+                    label="Job Post Share"
+                    hint={`${Math.round((accounts.discovery.minJobPostRatio ?? 0) * 100)}% of posts`}
+                  >
                     <NumberInput
                       value={accounts.discovery.minJobPostRatio}
                       min={0}
@@ -1058,7 +1114,7 @@ export function SettingsView({
                       }}
                     />
                   </Field>
-                  <Field label="Min Sampled Posts">
+                  <Field label="Min Posts Checked" hint="before deciding">
                     <NumberInput
                       value={accounts.discovery.minSampledPosts}
                       min={1}
@@ -1072,7 +1128,7 @@ export function SettingsView({
                       }}
                     />
                   </Field>
-                  <Field label="Max Sample Posts">
+                  <Field label="Max Posts Checked" hint="per account">
                     <NumberInput
                       value={accounts.discovery.maxSamplePosts}
                       min={1}
@@ -1086,7 +1142,7 @@ export function SettingsView({
                       }}
                     />
                   </Field>
-                  <Field label="Max Candidates / Run">
+                  <Field label="Accounts per Run" hint="max to review">
                     <NumberInput
                       value={accounts.discovery.maxCandidatesPerRun}
                       min={1}
@@ -1102,7 +1158,10 @@ export function SettingsView({
                   </Field>
                 </div>
 
-                <Field label="Discovery Search Queries">
+                <Field
+                  label="Search Terms to Find Accounts"
+                  hint="Phrases searched on Threads to discover job-posting accounts"
+                >
                   <TagListEditor
                     values={accounts.discovery.queries}
                     onChange={(next) => {
@@ -1112,11 +1171,14 @@ export function SettingsView({
                       });
                       markDirty('accounts');
                     }}
-                    placeholder="Add search query (e.g. loker IT)..."
+                    placeholder="Add search phrase (e.g. loker IT)..."
                   />
                 </Field>
 
-                <Field label="Hiring Bio Keywords">
+                <Field
+                  label="Words to Look For in Bio"
+                  hint="Accounts with these words in their bio look like recruiters or job boards"
+                >
                   <TagListEditor
                     values={accounts.discovery.hiringBioKeywords}
                     onChange={(next) => {
@@ -1126,7 +1188,7 @@ export function SettingsView({
                       });
                       markDirty('accounts');
                     }}
-                    placeholder="Add bio keyword (e.g. hiring, loker)..."
+                    placeholder="Add bio word (e.g. hiring, loker)..."
                   />
                 </Field>
               </div>
@@ -1168,7 +1230,7 @@ export function SettingsView({
                   {/* Contact & Links */}
                   <div className="rounded border border-slate-800 bg-slate-900/70 p-4 space-y-3">
                     <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Identity &amp; Links
+                      Your Details &amp; Links
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <Field label="Full Name">
@@ -1240,7 +1302,7 @@ export function SettingsView({
                       </Field>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
-                      <Field label="Headline">
+                      <Field label="Short Role Title" hint="e.g. Backend Developer">
                         <input
                           type="text"
                           value={dmProfile.headline}
@@ -1251,7 +1313,7 @@ export function SettingsView({
                           className={INPUT_CLS}
                         />
                       </Field>
-                      <Field label="Primary Stack">
+                      <Field label="Main Tools / Stack" hint="shown first in your intro">
                         <input
                           type="text"
                           value={dmProfile.primaryStack ?? ''}
@@ -1367,7 +1429,7 @@ export function SettingsView({
                           <option value="en">English (EN)</option>
                         </select>
                       </Field>
-                      <Field label="DM Max Words (LLM)" hint="40–600">
+                      <Field label="DM Length (max words)" hint="guide for AI drafts">
                         <NumberInput
                           value={dmProfile.draftPreferences?.dmMaxWords ?? 180}
                           min={40}
@@ -1384,7 +1446,7 @@ export function SettingsView({
                           }}
                         />
                       </Field>
-                      <Field label="Email Max Words (LLM)" hint="60–800">
+                      <Field label="Email Length (max words)" hint="guide for AI drafts">
                         <NumberInput
                           value={dmProfile.draftPreferences?.emailMaxWords ?? 260}
                           min={60}
@@ -1440,7 +1502,7 @@ export function SettingsView({
                         />
                       </Field>
                     </div>
-                    <Field label="Custom LLM Tone / Style Notes" hint="optional">
+                    <Field label="Custom Writing Style Notes" hint="optional — e.g. keep it friendly & brief">
                       <textarea
                         rows={2}
                         value={dmProfile.draftPreferences?.customToneNotes ?? ''}
@@ -1463,8 +1525,8 @@ export function SettingsView({
                   {/* Verified Fact Sheet */}
                   <div className="rounded border border-slate-800 bg-slate-900/70 p-4 space-y-2">
                     <Field
-                      label="Verified CV Fact Sheet (LLM Grounding)"
-                      hint="LLM is forbidden from inventing facts outside this"
+                      label="Your Background Notes (for AI Drafts)"
+                      hint="AI only uses facts written here — it won't make things up"
                     >
                       <textarea
                         rows={6}
@@ -1480,8 +1542,13 @@ export function SettingsView({
 
                   {/* Angle Highlights */}
                   <div className="rounded border border-slate-800 bg-slate-900/70 p-4 space-y-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Tailored Angle Highlights (Optional)
+                    <div>
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Extra Highlight Sentences (Optional)
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        Automatically included when a job post mentions that topic.
+                      </div>
                     </div>
                     {ANGLE_KEYS.map(({ key, label }) => (
                       <div key={key} className="space-y-1.5 border-t border-slate-800/80 pt-2.5 first:border-t-0 first:pt-0">
@@ -1844,7 +1911,7 @@ export function SettingsView({
                 </div>
                 <SkillRulesEditor
                   title="Core Skills"
-                  hint="Higher CV Fit weight per hit. Type plain keywords (e.g. typescript, node.js) — click Regex on a row for raw patterns."
+                  hint="Your main skills (worth the most points). Type plain words like typescript or node.js — use Advanced for custom rules."
                   rules={profile.skills.core}
                   sampleText={skillSampleText}
                   onChange={(next) => {
@@ -1854,7 +1921,7 @@ export function SettingsView({
                 />
                 <SkillRulesEditor
                   title="Secondary Skills"
-                  hint="Moderate CV Fit bonus per hit. Type plain keywords or toggle Regex for custom rules."
+                  hint="Bonus skills you also know (worth moderate points)."
                   rules={profile.skills.secondary}
                   sampleText={skillSampleText}
                   onChange={(next) => {
@@ -1864,7 +1931,7 @@ export function SettingsView({
                 />
                 <SkillRulesEditor
                   title="Watchlist / Gap Skills"
-                  hint="Tracked for visibility without boosting CV score."
+                  hint="Skills you want to spot on posts (does not change your score)."
                   rules={profile.skills.watchlistGaps}
                   sampleText={skillSampleText}
                   onChange={(next) => {
@@ -1877,10 +1944,10 @@ export function SettingsView({
               {/* Thresholds & Weights */}
               <div className="rounded border border-slate-800 bg-slate-900/70 p-4 space-y-4">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Scoring Thresholds
+                  Score Cutoffs
                 </div>
                 <div className="grid grid-cols-3 gap-3">
-                  <Field label="Min Pass Pin Score" hint="0–100, gates passed leads">
+                  <Field label="Minimum Score to Keep a Job" hint="lower = more jobs shown">
                     <NumberInput
                       value={scoring.thresholds.minPassPinScore}
                       min={0}
@@ -1894,7 +1961,7 @@ export function SettingsView({
                       }}
                     />
                   </Field>
-                  <Field label="High Priority Pin Score" hint=">= Min Pass Pin">
+                  <Field label="Top-Pick Score" hint="highlighted as high priority">
                     <NumberInput
                       value={scoring.thresholds.highPriorityPinScore}
                       min={0}
@@ -1909,8 +1976,8 @@ export function SettingsView({
                     />
                   </Field>
                   <Field
-                    label="Min Pass CV Score"
-                    hint="Reference only — slider filters CV"
+                    label="Target CV Match (guide only)"
+                    hint="use the dashboard slider to filter"
                   >
                     <NumberInput
                       value={scoring.thresholds.minPassCvScore}
@@ -1928,7 +1995,7 @@ export function SettingsView({
                 </div>
 
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 pt-2 border-t border-slate-800">
-                  Pin Weights
+                  How Jobs Are Ranked (Pin Score)
                 </div>
                 <div className="grid grid-cols-4 gap-3">
                   {(Object.keys(scoring.pinWeights) as Array<keyof ScoringConfig['pinWeights']>).map(
@@ -1956,7 +2023,7 @@ export function SettingsView({
                 </div>
 
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 pt-2 border-t border-slate-800">
-                  CV Fit Weights
+                  How Well a Job Matches Your CV (CV Score)
                 </div>
                 <div className="grid grid-cols-4 gap-3">
                   {(Object.keys(scoring.cvWeights) as Array<keyof ScoringConfig['cvWeights']>).map(
@@ -2086,15 +2153,15 @@ export function SettingsView({
 
                     <div className="space-y-2 border-t border-slate-800 pt-4">
                       <div className="text-[11px] font-semibold text-slate-200">
-                        Apply Channel Patterns
+                        How People Can Apply
                       </div>
                       <div className="grid grid-cols-2 gap-3">
                         {(['dm', 'form', 'email', 'ats'] as const).map((ch) => (
-                          <Field key={ch} label={ch.toUpperCase()}>
+                          <Field key={ch} label={APPLY_CHANNEL_META[ch]}>
                             <PatternListEditor
                               patterns={scoring.applyChannelPatterns[ch]}
                               compact
-                              placeholder={`Add ${ch} keyword or domain...`}
+                              placeholder="Add keyword or website..."
                               onChange={(next) => {
                                 setScoring({
                                   ...scoring,
@@ -2202,16 +2269,16 @@ export function SettingsView({
           {section === 'llm' && (
             <div className="space-y-4">
               <div>
-                <h2 className="text-sm font-semibold text-slate-100">LLM &amp; Runtime</h2>
+                <h2 className="text-sm font-semibold text-slate-100">AI &amp; Browser</h2>
                 <p className="text-xs text-slate-400">
-                  Configure draft/classify LLM provider and default browser mode (<code className="text-slate-300">.env</code>, hot-reloaded in memory).
+                  Choose which AI writes your message drafts and sorts jobs, and whether the browser window stays hidden while searching.
                 </p>
               </div>
 
               <ErrorBox errors={errors.llm} />
 
               <div className="rounded border border-slate-800 bg-slate-900/70 p-4 space-y-4">
-                <Field label="Active Provider for Drafts & Classify LLM">
+                <Field label="AI Service for Drafts & Job Sorting">
                   <select
                     value={envView.llmProvider}
                     onChange={(e) => {
@@ -2223,8 +2290,8 @@ export function SettingsView({
                     }}
                     className={INPUT_CLS}
                   >
-                    <option value="opencode">opencode (local CLI auth)</option>
-                    <option value="http">http (OpenAI-compatible endpoint)</option>
+                    <option value="opencode">OpenCode (uses your local login)</option>
+                    <option value="http">Custom AI Server / API (OpenAI-compatible)</option>
                   </select>
                 </Field>
 
@@ -2236,14 +2303,14 @@ export function SettingsView({
                   }`}
                 >
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-slate-200">OpenCode CLI Settings</span>
+                    <span className="font-semibold text-slate-200">OpenCode Settings</span>
                     {envView.llmProvider === 'opencode' && (
                       <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px]">
-                        Active
+                        In use
                       </span>
                     )}
                   </div>
-                  <Field label="OpenCode Model" hint="LLM_PROVIDER=opencode">
+                  <Field label="Model Name" hint="leave default unless you want another model">
                     <input
                       type="text"
                       value={envView.opencodeModel}
@@ -2264,19 +2331,19 @@ export function SettingsView({
                   }`}
                 >
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="font-semibold text-slate-200">HTTP Endpoint Settings</span>
+                    <span className="font-semibold text-slate-200">Custom AI Server Settings</span>
                     {envView.llmProvider === 'http' ? (
                       <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px]">
-                        Active (drafts &amp; classify)
+                        In use (drafts &amp; sorting)
                       </span>
                     ) : envView.llmEnabled ? (
                       <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">
-                        Used for scrape enrichment
+                        Used while searching
                       </span>
                     ) : null}
                   </div>
                   <div className="grid grid-cols-2 gap-3">
-                    <Field label="HTTP API URL" hint="OpenAI-compatible /chat/completions">
+                    <Field label="Server Address (URL)" hint="e.g. Ollama or OpenAI endpoint">
                       <input
                         type="url"
                         value={envView.llmApiUrl}
@@ -2287,7 +2354,7 @@ export function SettingsView({
                         className={`${INPUT_CLS} font-mono text-[11px]`}
                       />
                     </Field>
-                    <Field label="HTTP Model">
+                    <Field label="Model Name">
                       <input
                         type="text"
                         value={envView.llmModel}
@@ -2302,8 +2369,8 @@ export function SettingsView({
 
                   <div className="grid grid-cols-[1fr_auto] gap-3 items-end">
                     <Field
-                      label="HTTP API Key (write-only)"
-                      hint={envView.hasApiKey ? 'Key is currently set (masked)' : 'No key set'}
+                      label="API Key"
+                      hint={envView.hasApiKey ? 'Saved securely (hidden)' : 'Optional for local apps like Ollama'}
                     >
                       <input
                         type="password"
@@ -2315,10 +2382,10 @@ export function SettingsView({
                         }}
                         placeholder={
                           envClearApiKey
-                            ? 'Will be cleared on save'
+                            ? 'Will be removed when you save'
                             : envView.hasApiKey
-                            ? '•••••••• (leave blank to keep existing key)'
-                            : 'Enter API key...'
+                            ? '•••••••• (leave blank to keep current key)'
+                            : 'Paste API key if your provider requires one...'
                         }
                         className={INPUT_CLS}
                       />
@@ -2335,7 +2402,7 @@ export function SettingsView({
                           }}
                           className="accent-rose-500"
                         />
-                        Clear key
+                        Remove key
                       </label>
                     )}
                   </div>
@@ -2352,7 +2419,7 @@ export function SettingsView({
                       }}
                       className="accent-sky-500"
                     />
-                    Scrape-time HTTP enrichment only (LLM_ENABLED)
+                    Also use Custom AI Server while scraping to extract extra details
                   </label>
                   <label className="flex items-center gap-2 text-slate-300 cursor-pointer select-none">
                     <input
@@ -2364,7 +2431,7 @@ export function SettingsView({
                       }}
                       className="accent-sky-500"
                     />
-                    Default headless browser (THREADS_HEADLESS)
+                    Hide browser window while scraping (runs in background)
                   </label>
                 </div>
 

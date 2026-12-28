@@ -332,10 +332,10 @@ export function PatternListEditor({
         <button
           type="button"
           onClick={toggleMode}
-          title="Edit raw regex patterns"
+          title="Switch to advanced pattern text"
           className="shrink-0 flex items-center gap-1 px-2 py-1.5 rounded border border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer text-[10px]"
         >
-          <Code2 className="w-3 h-3" /> Regex
+          <Code2 className="w-3 h-3" /> Advanced
         </button>
       </div>
       <div className="flex gap-1.5">
@@ -540,7 +540,7 @@ export function RoleRulesEditor({
             key={rowIds[idx] ?? `role-${idx}`}
             className="rounded border border-slate-800 bg-slate-950/70 p-2.5 space-y-2"
           >
-            <div className="grid grid-cols-[140px_1fr_100px_100px_auto] gap-2 items-center">
+            <div className="grid grid-cols-[140px_1fr_120px_115px_auto] gap-2 items-center">
               <input
                 type="text"
                 value={role.id}
@@ -569,9 +569,9 @@ export function RoleRulesEditor({
                 }
                 className={INPUT_CLS}
               >
-                <option value="dev">dev</option>
-                <option value="eng">eng</option>
-                <option value="non-dev">non-dev</option>
+                <option value="dev">Software Dev</option>
+                <option value="eng">Other Tech</option>
+                <option value="non-dev">Non-Tech</option>
               </select>
               <select
                 value={role.priority}
@@ -587,9 +587,9 @@ export function RoleRulesEditor({
                 }
                 className={INPUT_CLS}
               >
-                <option value="boost">boost</option>
-                <option value="normal">normal</option>
-                <option value="penalty">penalty</option>
+                <option value="boost">Top Priority</option>
+                <option value="normal">Normal</option>
+                <option value="penalty">Lower Score</option>
               </select>
               <button
                 type="button"
