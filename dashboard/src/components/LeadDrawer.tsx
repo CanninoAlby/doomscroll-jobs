@@ -34,6 +34,8 @@ import {
   saveEmailDraft,
 } from '../api.ts';
 import type { DmLanguage, DmWarning, LeadRecord, LeadStatus, PerRoleCvFitItem } from '../types.ts';
+import { parseThreadChrome } from '../utils/threadChrome.ts';
+import { ThreadMetaBadges } from './ThreadMetaBadges.tsx';
 
 interface LeadDrawerProps {
   lead: LeadRecord | null;
@@ -153,6 +155,13 @@ export function LeadDrawer({
   }, [posterIndex, lead?.mediaUrls?.length]);
 
   if (!lead) return null;
+
+  const rootParsed = parseThreadChrome(lead.rawText, lead.author);
+  const parsedReplies = lead.threadParts.map((part) => parseThreadChrome(part, lead.author));
+  const showHeaderTopic =
+    Boolean(rootParsed.headerTopic) &&
+    rootParsed.headerTopic!.toLowerCase() !== (lead.tag ?? '').toLowerCase();
+  const displayPartCount = Math.max(1 + lead.threadParts.length, rootParsed.threadLength ?? 0);
 
   const handleGenerate = async (langOverride?: DmLanguage, roleOverride?: string, useLlm = false) => {
     setDmBusy(true);
@@ -295,6 +304,22 @@ export function LeadDrawer({
             {lead.tag && (
               <span className="px-1.5 py-0 text-[10px] rounded bg-slate-800 text-slate-300 border border-slate-700">
                 #{lead.tag}
+              </span>
+            )}
+            {showHeaderTopic && (
+              <span
+                title="Topic / flair extracted from Threads card header"
+                className="px-1.5 py-0 text-[10px] rounded bg-slate-800/70 text-slate-300 border border-slate-700/80"
+              >
+                {rootParsed.headerTopic}
+              </span>
+            )}
+            {rootParsed.isRelativeAge && rootParsed.postedRelative && (
+              <span
+                title={`Relative age when scraped (first seen ${lead.firstSeenAt.slice(0, 10)})`}
+                className="text-[11px] text-slate-400 tabular-nums"
+              >
+                · {rootParsed.postedRelative}
               </span>
             )}
           </div>
@@ -578,19 +603,34 @@ export function LeadDrawer({
         )}
 
         <div className="space-y-1.5">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
-            Original Thread ({1 + lead.threadParts.length} part{lead.threadParts.length > 0 ? 's' : ''})
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">
+              Original Thread ({displayPartCount} part{displayPartCount > 1 ? 's' : ''}
+              {rootParsed.threadLength && 1 + lead.threadParts.length < rootParsed.threadLength
+                ? ` · ${1 + lead.threadParts.length} saved`
+                : ''}
+              )
+            </div>
+            <ThreadMetaBadges parsed={rootParsed} />
           </div>
           <div className="rounded border border-slate-800 bg-slate-950 p-3 whitespace-pre-wrap leading-relaxed text-slate-200">
-            {lead.rawText}
+            {rootParsed.cleanText}
           </div>
-          {lead.threadParts.map((part, idx) => (
+          {parsedReplies.map((replyParsed, idx) => (
             <div
               key={idx}
               className="rounded border border-slate-800 bg-slate-950/70 p-3 whitespace-pre-wrap leading-relaxed text-slate-300"
             >
-              <div className="text-[10px] text-slate-500 uppercase mb-1">Reply #{idx + 2}</div>
-              {part}
+              <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+                <span className="text-[10px] text-slate-500 uppercase">
+                  Reply #{replyParsed.threadPart ?? idx + 2}
+                  {replyParsed.isRelativeAge && replyParsed.postedRelative
+                    ? ` · ${replyParsed.postedRelative}`
+                    : ''}
+                </span>
+                <ThreadMetaBadges parsed={replyParsed} />
+              </div>
+              {replyParsed.cleanText}
             </div>
           ))}
         </div>
