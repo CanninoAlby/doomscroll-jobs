@@ -905,6 +905,57 @@ export class LeadDatabase {
     return this.getLead(id);
   }
 
+  bulkDismissBelowScores(options: {
+    dataset: DatasetKind;
+    pinBelow?: number | null;
+    cvBelow?: number | null;
+    includeExcluded?: boolean;
+  }): { dismissed: number; ids: number[] } {
+    const scoreClauses: string[] = [];
+    const params: Array<string | number> = [options.dataset];
+
+    if (typeof options.pinBelow === 'number' && Number.isFinite(options.pinBelow)) {
+      scoreClauses.push('pin_score < ?');
+      params.push(options.pinBelow);
+    }
+    if (typeof options.cvBelow === 'number' && Number.isFinite(options.cvBelow)) {
+      scoreClauses.push('cv_score < ?');
+      params.push(options.cvBelow);
+    }
+    if (scoreClauses.length === 0) {
+      return { dismissed: 0, ids: [] };
+    }
+
+    const excludedClause = options.includeExcluded ? '' : ' AND excluded = 0';
+    const selectSql = `
+      SELECT id FROM leads
+      WHERE dataset = ?
+        AND status = 'new'${excludedClause}
+        AND (${scoreClauses.join(' OR ')})
+    `;
+    const rows = this.db.prepare(selectSql).all(...params) as Array<{ id: number }>;
+    if (rows.length === 0) {
+      return { dismissed: 0, ids: [] };
+    }
+
+    const ids = rows.map((r) => r.id);
+    const placeholders = ids.map(() => '?').join(', ');
+    this.db
+      .prepare(`UPDATE leads SET status = 'dismissed' WHERE id IN (${placeholders}) AND status = 'new'`)
+      .run(...ids);
+    return { dismissed: ids.length, ids };
+  }
+
+  bulkRestoreDismissed(ids: number[]): number {
+    const cleanIds = Array.from(new Set(ids.filter((id) => Number.isInteger(id) && id > 0)));
+    if (cleanIds.length === 0) return 0;
+    const placeholders = cleanIds.map(() => '?').join(', ');
+    const result = this.db
+      .prepare(`UPDATE leads SET status = 'new' WHERE id IN (${placeholders}) AND status = 'dismissed'`)
+      .run(...cleanIds);
+    return Number(result.changes ?? 0);
+  }
+
   updateLeadDmDraft(
     id: number,
     patch: {

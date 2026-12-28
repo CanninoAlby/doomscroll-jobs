@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BarChart3,
   Download,
+  FilterX,
   GalleryVerticalEnd,
   KeyRound,
   Loader2,
@@ -19,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  bulkRestoreLeads,
   fetchFeedback,
   fetchLeads,
   fetchProfileSummary,
@@ -32,6 +34,7 @@ import {
   triggerRescore,
   updateLead,
 } from './api.ts';
+import { AutoDismissModal } from './components/AutoDismissModal.tsx';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
 import { LeadFeed } from './components/LeadFeed.tsx';
 import { LeadTable } from './components/LeadTable.tsx';
@@ -182,6 +185,7 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackReport | null>(null);
+  const [autoDismissOpen, setAutoDismissOpen] = useState(false);
   const [scrapeOpen, setScrapeOpen] = useState(false);
   const [scrapeSnap, setScrapeSnap] = useState<ScrapeSnapshot>(INITIAL_SNAPSHOT);
   const [dismissedBannerRunId, setDismissedBannerRunId] = useState<number | null>(null);
@@ -335,14 +339,15 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (feedbackOpen) setFeedbackOpen(false);
+        if (autoDismissOpen) setAutoDismissOpen(false);
+        else if (feedbackOpen) setFeedbackOpen(false);
         else if (scrapeOpen) setScrapeOpen(false);
         else if (selectedLead) setSelectedLead(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [feedbackOpen, scrapeOpen, selectedLead]);
+  }, [autoDismissOpen, feedbackOpen, scrapeOpen, selectedLead]);
 
   const handleFilterChange = (patch: Partial<LeadFilters>) => {
     setFeedUndo(null);
@@ -976,6 +981,14 @@ export default function App() {
                   <span className="text-[11px] text-slate-400 tabular-nums">
                     {leads.length} lead{leads.length === 1 ? '' : 's'}
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setAutoDismissOpen(true)}
+                    title="Auto-dismiss new leads where Pin score OR CV score is below a threshold"
+                    className="flex items-center gap-1 px-2 py-0.5 rounded border border-rose-500/35 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 text-[11px] font-medium cursor-pointer transition-colors"
+                  >
+                    <FilterX className="w-3 h-3" /> Auto Dismiss
+                  </button>
                 </div>
 
                 {browseMode === 'feed' && (
@@ -1023,7 +1036,7 @@ export default function App() {
                   activeId={feedActiveId}
                   highlightRunId={highlightRunId}
                   drawerOpen={Boolean(selectedLead)}
-                  shortcutsPaused={feedbackOpen || scrapeOpen || drawerExpanded}
+                  shortcutsPaused={autoDismissOpen || feedbackOpen || scrapeOpen || drawerExpanded}
                   canUndo={Boolean(feedUndo)}
                   onActiveChange={setFeedActiveId}
                   onPinToggle={(lead) =>
@@ -1074,6 +1087,38 @@ export default function App() {
         onClose={() => setScrapeOpen(false)}
         snapshot={scrapeSnap}
         onNotify={showToast}
+      />
+
+      <AutoDismissModal
+        open={autoDismissOpen}
+        dataset={filters.dataset}
+        initialMinPin={filters.minPinScore}
+        initialMinCv={filters.minCvScore}
+        initialIncludeExcluded={filters.includeExcluded}
+        onClose={() => setAutoDismissOpen(false)}
+        onCompleted={({ dismissed, ids, summary }) => {
+          setFeedUndo(null);
+          if (selectedLead && ids.includes(selectedLead.id)) {
+            setSelectedLead(null);
+          }
+          void refresh();
+          showToast(
+            `Auto-dismissed ${dismissed} lead${dismissed === 1 ? '' : 's'} (${summary})`,
+            ids.length > 0
+              ? {
+                  label: 'Undo',
+                  onAction: () => {
+                    void bulkRestoreLeads(ids)
+                      .then((r) => {
+                        showToast(`Restored ${r.restored} lead${r.restored === 1 ? '' : 's'} to new`);
+                        void refresh();
+                      })
+                      .catch((err) => showToast(`Restore failed: ${(err as Error).message}`));
+                  },
+                }
+              : undefined
+          );
+        }}
       />
 
       {/* Non-shifting floating toast */}

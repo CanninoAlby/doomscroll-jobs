@@ -198,6 +198,59 @@ export function startDashboardServer(
         return sendJson(res, 200, { leads });
       }
 
+      if (pathname === '/api/leads/bulk-dismiss' && req.method === 'POST') {
+        const parsedBody = await readJsonBody(req, res);
+        if (!parsedBody.ok) return;
+        const body = parsedBody.value as {
+          dataset?: DatasetKind;
+          pinBelow?: number | null;
+          cvBelow?: number | null;
+          includeExcluded?: boolean;
+        };
+        const dataset: DatasetKind = body.dataset === 'accounts' ? 'accounts' : 'search';
+        const pinBelow =
+          body.pinBelow === null || body.pinBelow === undefined
+            ? null
+            : Number(body.pinBelow);
+        const cvBelow =
+          body.cvBelow === null || body.cvBelow === undefined
+            ? null
+            : Number(body.cvBelow);
+
+        if (pinBelow !== null && (!Number.isFinite(pinBelow) || pinBelow < 0 || pinBelow > 100)) {
+          return sendJson(res, 400, { ok: false, error: 'pinBelow must be between 0 and 100.' });
+        }
+        if (cvBelow !== null && (!Number.isFinite(cvBelow) || cvBelow < 0 || cvBelow > 100)) {
+          return sendJson(res, 400, { ok: false, error: 'cvBelow must be between 0 and 100.' });
+        }
+        if (pinBelow === null && cvBelow === null) {
+          return sendJson(res, 400, {
+            ok: false,
+            error: 'Provide at least one threshold (pinBelow or cvBelow).',
+          });
+        }
+
+        const result = db.bulkDismissBelowScores({
+          dataset,
+          pinBelow,
+          cvBelow,
+          includeExcluded: Boolean(body.includeExcluded),
+        });
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (pathname === '/api/leads/bulk-restore' && req.method === 'POST') {
+        const parsedBody = await readJsonBody(req, res);
+        if (!parsedBody.ok) return;
+        const body = parsedBody.value as { ids?: unknown };
+        if (!Array.isArray(body.ids)) {
+          return sendJson(res, 400, { ok: false, error: 'ids must be an array of numbers.' });
+        }
+        const ids = body.ids.map((n) => Number(n));
+        const restored = db.bulkRestoreDismissed(ids);
+        return sendJson(res, 200, { ok: true, restored });
+      }
+
       if (pathname === '/api/tracker' && req.method === 'GET') {
         const dsParam = reqUrl.searchParams.get('dataset') ?? 'all';
         const dataset: DatasetKind | 'all' =

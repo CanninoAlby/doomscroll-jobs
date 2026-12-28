@@ -117,6 +117,29 @@ export async function updateLead(
   return data.lead;
 }
 
+export async function bulkDismissLeads(payload: {
+  dataset: DatasetKind;
+  pinBelow: number | null;
+  cvBelow: number | null;
+  includeExcluded: boolean;
+}): Promise<{ ok: boolean; dismissed: number; ids: number[] }> {
+  return jsonFetch('/api/leads/bulk-dismiss', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function bulkRestoreLeads(
+  ids: number[]
+): Promise<{ ok: boolean; restored: number }> {
+  return jsonFetch('/api/leads/bulk-restore', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  });
+}
+
 export async function markLeadOpened(id: number): Promise<LeadRecord> {
   const data = await jsonFetch<{ lead: LeadRecord }>(`/api/leads/${id}/opened`, {
     method: 'POST',
