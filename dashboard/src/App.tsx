@@ -152,7 +152,7 @@ export default function App() {
     () => Boolean(loadUiState().sidebarCollapsed)
   );
   const [browseMode, setBrowseMode] = useState<BrowseMode>(
-    () => (loadUiState().browseMode === 'feed' ? 'feed' : 'table')
+    () => (loadUiState().browseMode === 'table' ? 'table' : 'feed')
   );
   const [feedActiveId, setFeedActiveId] = useState<number | null>(null);
   const [feedUndo, setFeedUndo] = useState<FeedUndoAction | null>(null);
