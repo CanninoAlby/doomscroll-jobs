@@ -262,3 +262,257 @@ export interface LeadFilters {
   sortBy: 'pinScore' | 'cvScore' | 'postedAt' | 'lastSeenAt';
   sortDir: 'asc' | 'desc';
 }
+
+export type DraftDefaultLanguage = 'auto' | DmLanguage;
+
+export interface DraftPreferences {
+  defaultLanguage?: DraftDefaultLanguage;
+  dmMaxWords?: number;
+  emailMaxWords?: number;
+  customToneNotes?: string;
+  emailSubjectTemplateId?: string;
+  emailSubjectTemplateEn?: string;
+}
+
+export interface DmAnglePair {
+  id: string;
+  en: string;
+}
+
+export interface DmProfileConfig {
+  fullName: string;
+  email: string;
+  linkedinUrl: string;
+  githubUrl: string;
+  cvUrl: string;
+  portfolioUrl: string;
+  headline: string;
+  locationLabel?: string;
+  locationLabelId?: string;
+  educationLine?: string;
+  educationLineId?: string;
+  experienceSummary?: string;
+  experienceSummaryId?: string;
+  primaryStack?: string;
+  cvFactSheet?: string;
+  angleHighlights?: {
+    ai?: DmAnglePair;
+    mobile?: DmAnglePair;
+    backend?: DmAnglePair;
+    enterprise?: DmAnglePair;
+    web?: DmAnglePair;
+  };
+  draftPreferences?: DraftPreferences;
+}
+
+export interface SourceConfig {
+  id: string;
+  type: 'search' | 'tag';
+  label: string;
+  query: string;
+  tagId?: string;
+  useAfterDate?: boolean;
+  enabled: boolean;
+}
+
+export interface SourcesFileConfig {
+  lookbackDays: number;
+  maxScrollsPerSource: number;
+  maxPostsPerSource?: number;
+  maxAcceptedPerSource?: number;
+  maxPostsSinceLastAccepted?: number;
+  maxConsecutiveOldPosts?: number;
+  maxConsecutiveExistingPosts?: number;
+  maxThreadExpansionsPerRun: number;
+  dedupeWindowDays: number;
+  pacing: {
+    minDelayMs: number;
+    maxDelayMs: number;
+    scrollWaitMs: number;
+    betweenSourcesMs: number;
+  };
+  sources: SourceConfig[];
+}
+
+export interface AccountsSettingsConfig {
+  lookbackDays: number;
+  maxScrollsPerAccount: number;
+  maxRootPostsPerAccount?: number;
+  maxAcceptedPerAccount?: number;
+  maxConsecutiveOldPosts?: number;
+  maxConsecutiveExistingPosts?: number;
+  discovery: AccountDiscoveryConfig;
+}
+
+export interface SkillRule {
+  name: string;
+  patterns: string[];
+}
+
+export interface ProfileConfig {
+  location: {
+    homeCity: string;
+    preferredCities: string[];
+    domesticCities: string[];
+  };
+  experience: {
+    yearsApproximate: number;
+    summary: string;
+  };
+  education: {
+    degree: string;
+    status: string;
+    gpa: number;
+    gpaScale: number;
+  };
+  languages: {
+    indonesian: string;
+    english: string;
+  };
+  skills: {
+    core: SkillRule[];
+    secondary: SkillRule[];
+    watchlistGaps: SkillRule[];
+  };
+}
+
+export interface RoleRule {
+  id: string;
+  label: string;
+  category: 'dev' | 'eng' | 'non-dev';
+  priority: 'boost' | 'normal' | 'penalty';
+  patterns: string[];
+}
+
+export interface ExclusionRule {
+  reason: string;
+  patterns: string[];
+}
+
+export interface ScoringConfig {
+  thresholds: {
+    minPassPinScore: number;
+    highPriorityPinScore: number;
+    minPassCvScore: number;
+  };
+  pinWeights: {
+    hiringIntent: number;
+    roleMatch: number;
+    fullStackWebBoost: number;
+    locationOrRemote: number;
+    applyChannel: number;
+    structuredDetails: number;
+    preferredTag: number;
+    nonDevRolePenalty: number;
+  };
+  cvWeights: {
+    remoteBonus: number;
+    homeOrEastJavaBonus: number;
+    domesticIndonesiaBonus: number;
+    coreSkillPerHit: number;
+    coreSkillCap: number;
+    secondarySkillPerHit: number;
+    secondarySkillCap: number;
+    roleAffinityFullStackBackend: number;
+    roleAffinityOtherDev: number;
+    experienceFitBonus: number;
+    gpaClearBonus: number;
+    englishRemoteBonus: number;
+  };
+  hiringIntentPatterns: string[];
+  negativeHardExclusions: ExclusionRule[];
+  roles: RoleRule[];
+  preferredTags: string[];
+  applyChannelPatterns: {
+    dm: string[];
+    form: string[];
+    email: string[];
+    ats: string[];
+  };
+}
+
+export interface EnvSettingsView {
+  llmProvider: 'opencode' | 'http';
+  opencodeModel: string;
+  llmEnabled: boolean;
+  llmApiUrl: string;
+  llmModel: string;
+  hasApiKey: boolean;
+  threadsHeadless: boolean;
+}
+
+export interface EnvSettingsPatch {
+  llmProvider?: 'opencode' | 'http';
+  opencodeModel?: string;
+  llmEnabled?: boolean;
+  llmApiUrl?: string;
+  llmModel?: string;
+  llmApiKey?: string;
+  clearApiKey?: boolean;
+  threadsHeadless?: boolean;
+}
+
+export interface SampleLeadOption {
+  id: number;
+  author: string;
+  roles: string[];
+  label: string;
+}
+
+export interface SettingsPayload {
+  sources: SourcesFileConfig;
+  accounts: AccountsSettingsConfig;
+  curatedAccountCount: number;
+  enabledAccountCount: number;
+  dmProfile: DmProfileConfig;
+  isLocalDmProfile: boolean;
+  profile: ProfileConfig;
+  scoring: ScoringConfig;
+  env: EnvSettingsView;
+  sampleLeads: SampleLeadOption[];
+  defaults: {
+    sources: SourcesFileConfig;
+    accounts: AccountsSettingsConfig;
+    dmProfile: DmProfileConfig;
+    profile: ProfileConfig;
+    scoring: ScoringConfig;
+  };
+}
+
+export interface DmPreviewResponse {
+  ok: boolean;
+  lead: {
+    id: number;
+    author: string;
+    url: string;
+    roles: string[];
+    workMode: WorkMode;
+  };
+  dm: { draft: string; language: DmLanguage; role: string };
+  email: { subject: string; body: string; language: DmLanguage; role: string };
+  warnings: DmWarning[];
+  llmText: string | null;
+  llmModel: string | null;
+  llmError: string | null;
+}
+
+export interface TestLlmResponse {
+  ok: boolean;
+  provider: 'opencode' | 'http';
+  model: string;
+  latencyMs: number;
+  sample?: string;
+  error?: string;
+}
+
+export interface ProfileSummaryResponse {
+  homeCity: string;
+  preferredCities: string[];
+  domesticCities: string[];
+  experience: string;
+  education: string;
+  english: string;
+  coreSkills: string[];
+  secondarySkills: string[];
+  thresholds: ScoringConfig['thresholds'];
+}

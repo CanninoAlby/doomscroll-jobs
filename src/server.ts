@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { saveAccountsConfig, type AppPaths, type LoadedConfigs } from './config.js';
+import { saveAccountsConfig, saveJsonConfig, type AppPaths, type LoadedConfigs } from './config.js';
 import type { LeadDatabase, LeadFilterQuery } from './db.js';
 import { writeDigests } from './digest.js';
 import {
@@ -12,11 +12,33 @@ import {
   loadDmProfile,
 } from './dm.js';
 import { buildFeedbackReport } from './feedback.js';
-import { classifyPostsBatch } from './llm.js';
+import { classifyPostsBatch, runHttpLlmPrompt, runOpenCodePrompt } from './llm.js';
 import { computePerRoleCvFit, evaluatePost, TECH_ROLE_TITLE_RE } from './scorer.js';
 import { isDmBrowserOpen, openAndPrefillDm } from './scraper/dm-browser.js';
 import { ScrapeJobManager } from './scraper/job-manager.js';
-import type { DatasetKind, DmLanguage, LeadStatus, WorkMode } from './types.js';
+import {
+  buildSamplePreviewLead,
+  loadExampleJson,
+  readEnvSettings,
+  updateEnvFile,
+  validateAccountsSettings,
+  validateDmProfileConfig,
+  validateEnvPatch,
+  validateProfileConfig,
+  validateScoringConfig,
+  validateSourcesConfig,
+} from './settings.js';
+import type {
+  AccountsFileConfig,
+  DatasetKind,
+  DmLanguage,
+  DmProfileConfig,
+  LeadStatus,
+  ProfileConfig,
+  ScoringConfig,
+  SourcesFileConfig,
+  WorkMode,
+} from './types.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -615,6 +637,8 @@ export function startDashboardServer(
       if (pathname === '/api/profile' && req.method === 'GET') {
         return sendJson(res, 200, {
           homeCity: configs.profile.location.homeCity,
+          preferredCities: configs.profile.location.preferredCities,
+          domesticCities: configs.profile.location.domesticCities,
           experience: configs.profile.experience.summary,
           education: `${configs.profile.education.degree} (GPA ${configs.profile.education.gpa})`,
           english: configs.profile.languages.english,
@@ -622,6 +646,265 @@ export function startDashboardServer(
           secondarySkills: configs.profile.skills.secondary.map((s) => s.name),
           thresholds: configs.scoring.thresholds,
         });
+      }
+
+      if (pathname === '/api/settings' && req.method === 'GET') {
+        const { profile: dmProfile, isLocal: isLocalDmProfile } = loadDmProfile(paths.root);
+        const recentPassed = db
+          .listLeads({ dataset: 'search', includeExcluded: false, sortBy: 'pinScore', sortDir: 'desc', limit: 15 })
+          .map((l) => ({
+            id: l.id,
+            author: l.author,
+            roles: l.roles,
+            label: `@${l.author} — ${l.roles[0] ?? 'Tech Role'} (${l.workMode})`,
+          }));
+        return sendJson(res, 200, {
+          sources: configs.sources,
+          accounts: {
+            lookbackDays: configs.accounts.lookbackDays,
+            maxScrollsPerAccount: configs.accounts.maxScrollsPerAccount,
+            maxRootPostsPerAccount: configs.accounts.maxRootPostsPerAccount,
+            maxAcceptedPerAccount: configs.accounts.maxAcceptedPerAccount,
+            maxConsecutiveOldPosts: configs.accounts.maxConsecutiveOldPosts,
+            maxConsecutiveExistingPosts: configs.accounts.maxConsecutiveExistingPosts,
+            discovery: configs.accounts.discovery,
+          },
+          curatedAccountCount: configs.accounts.accounts.length,
+          enabledAccountCount: configs.accounts.accounts.filter((a) => a.enabled).length,
+          dmProfile,
+          isLocalDmProfile,
+          profile: configs.profile,
+          scoring: configs.scoring,
+          env: readEnvSettings(),
+          sampleLeads: recentPassed,
+          defaults: {
+            sources: loadExampleJson<SourcesFileConfig>(paths.root, 'sources.example.json'),
+            accounts: (() => {
+              const ex = loadExampleJson<AccountsFileConfig>(paths.root, 'accounts.example.json');
+              return {
+                lookbackDays: ex.lookbackDays,
+                maxScrollsPerAccount: ex.maxScrollsPerAccount,
+                maxRootPostsPerAccount: ex.maxRootPostsPerAccount,
+                maxAcceptedPerAccount: ex.maxAcceptedPerAccount,
+                maxConsecutiveOldPosts: ex.maxConsecutiveOldPosts,
+                maxConsecutiveExistingPosts: ex.maxConsecutiveExistingPosts,
+                discovery: ex.discovery,
+              };
+            })(),
+            dmProfile: loadExampleJson<DmProfileConfig>(paths.root, 'dm-profile.example.json'),
+            profile: loadExampleJson<ProfileConfig>(paths.root, 'profile.example.json'),
+            scoring: loadExampleJson<ScoringConfig>(paths.root, 'scoring.example.json'),
+          },
+        });
+      }
+
+      if (pathname === '/api/settings/sources' && req.method === 'PUT') {
+        const raw = await readBody(req);
+        const parsed = JSON.parse(raw) as unknown;
+        const result = validateSourcesConfig(parsed);
+        if (!result.ok) {
+          return sendJson(res, 400, { ok: false, errors: result.errors });
+        }
+        saveJsonConfig('sources.json', result.value, paths.root);
+        configs.sources = result.value;
+        return sendJson(res, 200, { ok: true, sources: result.value });
+      }
+
+      if (pathname === '/api/settings/accounts' && req.method === 'PUT') {
+        const raw = await readBody(req);
+        const parsed = JSON.parse(raw) as unknown;
+        const result = validateAccountsSettings(parsed, configs.accounts.accounts);
+        if (!result.ok) {
+          return sendJson(res, 400, { ok: false, errors: result.errors });
+        }
+        saveAccountsConfig(result.value, paths.root);
+        configs.accounts = result.value;
+        return sendJson(res, 200, {
+          ok: true,
+          accounts: {
+            lookbackDays: result.value.lookbackDays,
+            maxScrollsPerAccount: result.value.maxScrollsPerAccount,
+            maxRootPostsPerAccount: result.value.maxRootPostsPerAccount,
+            maxAcceptedPerAccount: result.value.maxAcceptedPerAccount,
+            maxConsecutiveOldPosts: result.value.maxConsecutiveOldPosts,
+            maxConsecutiveExistingPosts: result.value.maxConsecutiveExistingPosts,
+            discovery: result.value.discovery,
+          },
+        });
+      }
+
+      if (pathname === '/api/settings/dm-profile' && req.method === 'PUT') {
+        const raw = await readBody(req);
+        const parsed = JSON.parse(raw) as unknown;
+        const result = validateDmProfileConfig(parsed);
+        if (!result.ok) {
+          return sendJson(res, 400, { ok: false, errors: result.errors });
+        }
+        saveJsonConfig('dm-profile.local.json', result.value, paths.root);
+        return sendJson(res, 200, { ok: true, dmProfile: result.value, isLocalDmProfile: true });
+      }
+
+      if (pathname === '/api/settings/profile' && req.method === 'PUT') {
+        const raw = await readBody(req);
+        const parsed = JSON.parse(raw) as unknown;
+        const result = validateProfileConfig(parsed);
+        if (!result.ok) {
+          return sendJson(res, 400, { ok: false, errors: result.errors });
+        }
+        saveJsonConfig('profile.json', result.value, paths.root);
+        configs.profile = result.value;
+        return sendJson(res, 200, { ok: true, profile: result.value, rescoreRecommended: true });
+      }
+
+      if (pathname === '/api/settings/scoring' && req.method === 'PUT') {
+        const raw = await readBody(req);
+        const parsed = JSON.parse(raw) as unknown;
+        const result = validateScoringConfig(parsed);
+        if (!result.ok) {
+          return sendJson(res, 400, { ok: false, errors: result.errors });
+        }
+        saveJsonConfig('scoring.json', result.value, paths.root);
+        configs.scoring = result.value;
+        return sendJson(res, 200, { ok: true, scoring: result.value, rescoreRecommended: true });
+      }
+
+      if (pathname === '/api/settings/env' && req.method === 'PUT') {
+        const raw = await readBody(req);
+        const parsed = JSON.parse(raw) as unknown;
+        const result = validateEnvPatch(parsed);
+        if (!result.ok) {
+          return sendJson(res, 400, { ok: false, errors: result.errors });
+        }
+        const env = updateEnvFile(paths.root, result.value);
+        return sendJson(res, 200, { ok: true, env });
+      }
+
+      if (pathname === '/api/settings/dm-preview' && req.method === 'POST') {
+        const raw = await readBody(req);
+        const body = raw.trim()
+          ? (JSON.parse(raw) as {
+              dmProfile?: unknown;
+              leadId?: number | null;
+              language?: DmLanguage;
+              kind?: 'dm' | 'email';
+              useLlm?: boolean;
+            })
+          : {};
+        const validated = body.dmProfile
+          ? validateDmProfileConfig(body.dmProfile)
+          : { ok: true as const, value: loadDmProfile(paths.root).profile };
+        if (!validated.ok) {
+          return sendJson(res, 400, { ok: false, errors: validated.errors });
+        }
+        const dmProfile = validated.value;
+        const lead =
+          typeof body.leadId === 'number' && body.leadId > 0
+            ? db.getLead(body.leadId) ?? buildSamplePreviewLead(configs.profile)
+            : buildSamplePreviewLead(configs.profile);
+        const dm = generateDeterministicDm(lead, configs.profile, dmProfile, {
+          language: body.language,
+        });
+        const email = generateDeterministicEmail(lead, configs.profile, dmProfile, {
+          language: body.language,
+        });
+        const warnings = detectDraftWarnings(lead, dmProfile, true);
+
+        let llmText: string | null = null;
+        let llmModel: string | null = null;
+        let llmError: string | null = null;
+        if (body.useLlm) {
+          const kind = body.kind === 'email' ? 'email' : 'dm';
+          const llmRes = await generateDraftWithLlm({
+            kind,
+            lead,
+            baseDraft: kind === 'email' ? email.body : dm.draft,
+            dmProfile,
+            language: kind === 'email' ? email.language : dm.language,
+            role: kind === 'email' ? email.role : dm.role,
+          });
+          llmText = llmRes.text;
+          llmModel = llmRes.model;
+          llmError = llmRes.error;
+        }
+
+        return sendJson(res, 200, {
+          ok: true,
+          lead: {
+            id: lead.id,
+            author: lead.author,
+            url: lead.url,
+            roles: lead.roles,
+            workMode: lead.workMode,
+          },
+          dm,
+          email,
+          warnings,
+          llmText,
+          llmModel,
+          llmError,
+        });
+      }
+
+      if (pathname === '/api/settings/test-llm' && req.method === 'POST') {
+        const raw = await readBody(req);
+        const body = raw.trim()
+          ? (JSON.parse(raw) as {
+              llmProvider?: 'opencode' | 'http';
+              opencodeModel?: string;
+              llmApiUrl?: string;
+              llmModel?: string;
+              llmApiKey?: string;
+            })
+          : {};
+        const provider =
+          body.llmProvider === 'http' || body.llmProvider === 'opencode'
+            ? body.llmProvider
+            : readEnvSettings().llmProvider;
+        const started = Date.now();
+        try {
+          if (provider === 'http') {
+            const envNow = readEnvSettings();
+            const apiUrl = body.llmApiUrl?.trim() || envNow.llmApiUrl;
+            const model = body.llmModel?.trim() || envNow.llmModel;
+            const apiKey = body.llmApiKey?.trim() ? body.llmApiKey.trim() : undefined;
+            const text = await runHttpLlmPrompt('Reply with exactly: OK', 20_000, {
+              apiUrl,
+              model,
+              apiKey,
+            });
+            return sendJson(res, 200, {
+              ok: true,
+              provider: 'http',
+              model,
+              latencyMs: Date.now() - started,
+              sample: text.slice(0, 120),
+            });
+          } else {
+            const model = body.opencodeModel?.trim() || readEnvSettings().opencodeModel;
+            const resObj = await runOpenCodePrompt('Reply with exactly: OK', {
+              model,
+              timeoutMs: 45_000,
+            });
+            return sendJson(res, 200, {
+              ok: true,
+              provider: 'opencode',
+              model: resObj.model,
+              latencyMs: Date.now() - started,
+              sample: resObj.text.slice(0, 120),
+            });
+          }
+        } catch (err) {
+          return sendJson(res, 200, {
+            ok: false,
+            provider,
+            model:
+              provider === 'http'
+                ? body.llmModel?.trim() || readEnvSettings().llmModel
+                : body.opencodeModel?.trim() || readEnvSettings().opencodeModel,
+            latencyMs: Date.now() - started,
+            error: (err as Error).message,
+          });
+        }
       }
 
       if (pathname === '/api/rescore' && req.method === 'POST') {

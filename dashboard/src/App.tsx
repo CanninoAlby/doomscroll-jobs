@@ -10,6 +10,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  Settings,
   Sparkles,
   Terminal,
   Users,
@@ -18,6 +19,7 @@ import {
 import {
   fetchFeedback,
   fetchLeads,
+  fetchProfileSummary,
   fetchRuns,
   fetchStats,
   fetchTracker,
@@ -30,6 +32,7 @@ import {
 import { LeadDrawer } from './components/LeadDrawer.tsx';
 import { LeadTable } from './components/LeadTable.tsx';
 import { ScrapeModal } from './components/ScrapeModal.tsx';
+import { SettingsView } from './components/SettingsView.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Sparkline } from './components/Sparkline.tsx';
 import { TrackerView } from './components/TrackerView.tsx';
@@ -40,6 +43,7 @@ import type {
   LeadFilters,
   LeadRecord,
   LeadStatus,
+  ProfileSummaryResponse,
   RunRecord,
   ScrapeSnapshot,
   StatsResponse,
@@ -48,12 +52,12 @@ import type {
 const UI_STATE_KEY = 'thread-scrapper:ui-state:v1';
 const ACTIVE_VIEW_KEY = 'thread-scrapper:active-view:v1';
 
-type ActiveView = 'search' | 'accounts' | 'tracker';
+type ActiveView = 'search' | 'accounts' | 'tracker' | 'settings';
 
 function loadActiveView(): ActiveView {
   try {
     const val = window.localStorage.getItem(ACTIVE_VIEW_KEY);
-    if (val === 'tracker' || val === 'accounts' || val === 'search') return val;
+    if (val === 'tracker' || val === 'accounts' || val === 'search' || val === 'settings') return val;
   } catch {
     // ignore storage errors
   }
@@ -140,6 +144,7 @@ export default function App() {
   const [trackerSortBy, setTrackerSortBy] = useState<'pinScore' | 'cvScore' | 'postedAt' | 'lastSeenAt'>('pinScore');
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [runs, setRuns] = useState<RunRecord[]>([]);
+  const [profileSummary, setProfileSummary] = useState<ProfileSummaryResponse | null>(null);
   const [selectedLead, setSelectedLead] = useState<LeadRecord | null>(null);
   const persistedSelectedIdRef = useRef<number | null>(loadUiState().selectedLeadId ?? null);
   const [loading, setLoading] = useState(false);
@@ -213,6 +218,18 @@ export default function App() {
       setLoading(false);
     }
   }, [filters, activeView]);
+
+  const refreshProfileSummary = useCallback(async () => {
+    try {
+      setProfileSummary(await fetchProfileSummary());
+    } catch {
+      // non-fatal
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshProfileSummary();
+  }, [refreshProfileSummary]);
 
   useEffect(() => {
     refreshRef.current = activeView === 'tracker' ? refreshTracker : refresh;
@@ -297,7 +314,7 @@ export default function App() {
 
   const handleDatasetChange = (dataset: DatasetKind) => {
     setActiveView(dataset);
-    if (dataset === filters.dataset && activeView !== 'tracker') return;
+    if (dataset === filters.dataset && activeView !== 'tracker' && activeView !== 'settings') return;
     setSelectedLead(null);
     setFilters((prev) => ({
       ...prev,
@@ -307,6 +324,11 @@ export default function App() {
       runId: 'all',
       runMode: 'any',
     }));
+  };
+
+  const handleOpenSettings = () => {
+    setSelectedLead(null);
+    setActiveView((prev) => (prev === 'settings' ? filters.dataset : 'settings'));
   };
 
   const handleOpenTracker = () => {
@@ -564,11 +586,23 @@ export default function App() {
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
+          <button
+            type="button"
+            onClick={handleOpenSettings}
+            title="General Settings"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded border cursor-pointer transition-colors ${
+              activeView === 'settings'
+                ? 'border-sky-500 bg-sky-500/20 text-sky-200'
+                : 'border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5" /> Settings
+          </button>
         </div>
       </header>
 
-      {/* High-density KPI + Sparkline Strip (hidden on Pinned & Applied tracker screen) */}
-      {activeView !== 'tracker' && (
+      {/* High-density KPI + Sparkline Strip (hidden on Pinned & Applied tracker and Settings screens) */}
+      {activeView !== 'tracker' && activeView !== 'settings' && (
       <div className="shrink-0 border-b border-slate-800 bg-slate-950 px-4 py-2 grid grid-cols-6 gap-3 text-xs">
         <div className="rounded border border-slate-800 bg-slate-900/70 px-3 py-1.5">
           <div className="text-[10px] uppercase tracking-wider text-slate-500">Active Leads</div>
@@ -725,7 +759,13 @@ export default function App() {
 
       {/* Main Split Workspace */}
       <div className="flex-1 flex min-h-0">
-        {activeView === 'tracker' ? (
+        {activeView === 'settings' ? (
+          <SettingsView
+            onNotify={showToast}
+            onRescore={handleRescore}
+            onProfileUpdated={() => void refreshProfileSummary()}
+          />
+        ) : activeView === 'tracker' ? (
           <TrackerView
             pinned={trackerPinned}
             applied={trackerApplied}
@@ -748,6 +788,7 @@ export default function App() {
               onChange={handleFilterChange}
               stats={stats}
               runs={runs}
+              profileSummary={profileSummary}
             />
 
             <LeadTable
@@ -763,13 +804,15 @@ export default function App() {
           </>
         )}
 
-        <LeadDrawer
-          lead={selectedLead}
-          browserBusyReason={browserBusyReason}
-          onClose={() => setSelectedLead(null)}
-          onUpdate={(id, status, notes) => void handleUpdateLead(id, status, notes)}
-          onLeadChanged={handleLeadChanged}
-        />
+        {activeView !== 'settings' && (
+          <LeadDrawer
+            lead={selectedLead}
+            browserBusyReason={browserBusyReason}
+            onClose={() => setSelectedLead(null)}
+            onUpdate={(id, status, notes) => void handleUpdateLead(id, status, notes)}
+            onLeadChanged={handleLeadChanged}
+          />
+        )}
       </div>
 
       <ScrapeModal

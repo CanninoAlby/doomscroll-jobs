@@ -56,6 +56,15 @@ export function loadEnvFile(root = PROJECT_ROOT): void {
   }
 }
 
+function readJsonWithFallback<T>(filePath: string, fallbackPath?: string): T {
+  const target = fs.existsSync(filePath)
+    ? filePath
+    : fallbackPath && fs.existsSync(fallbackPath)
+    ? fallbackPath
+    : filePath;
+  return readJsonFile<T>(target);
+}
+
 export interface LoadedConfigs {
   sources: SourcesFileConfig;
   accounts: AccountsFileConfig;
@@ -66,14 +75,32 @@ export interface LoadedConfigs {
 export function loadConfigs(root = PROJECT_ROOT): LoadedConfigs {
   const configDir = path.join(root, 'config');
   return {
-    sources: readJsonFile<SourcesFileConfig>(path.join(configDir, 'sources.json')),
-    accounts: readJsonFile<AccountsFileConfig>(path.join(configDir, 'accounts.json')),
-    profile: readJsonFile<ProfileConfig>(path.join(configDir, 'profile.json')),
-    scoring: readJsonFile<ScoringConfig>(path.join(configDir, 'scoring.json')),
+    sources: readJsonWithFallback<SourcesFileConfig>(
+      path.join(configDir, 'sources.json'),
+      path.join(configDir, 'sources.example.json')
+    ),
+    accounts: readJsonWithFallback<AccountsFileConfig>(
+      path.join(configDir, 'accounts.json'),
+      path.join(configDir, 'accounts.example.json')
+    ),
+    profile: readJsonWithFallback<ProfileConfig>(
+      path.join(configDir, 'profile.json'),
+      path.join(configDir, 'profile.example.json')
+    ),
+    scoring: readJsonWithFallback<ScoringConfig>(
+      path.join(configDir, 'scoring.json'),
+      path.join(configDir, 'scoring.example.json')
+    ),
   };
 }
 
+export function saveJsonConfig(filename: string, data: unknown, root = PROJECT_ROOT): void {
+  const configDir = path.join(root, 'config');
+  fs.mkdirSync(configDir, { recursive: true });
+  const filePath = path.join(configDir, filename);
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+}
+
 export function saveAccountsConfig(accounts: AccountsFileConfig, root = PROJECT_ROOT): void {
-  const filePath = path.join(root, 'config', 'accounts.json');
-  fs.writeFileSync(filePath, JSON.stringify(accounts, null, 2) + '\n', 'utf8');
+  saveJsonConfig('accounts.json', accounts, root);
 }

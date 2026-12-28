@@ -53,6 +53,17 @@ export interface DiscoveredAccountRecord {
 
 export type DmLanguage = 'id' | 'en';
 
+export type DraftDefaultLanguage = 'auto' | DmLanguage;
+
+export interface DraftPreferences {
+  defaultLanguage?: DraftDefaultLanguage;
+  dmMaxWords?: number;
+  emailMaxWords?: number;
+  customToneNotes?: string;
+  emailSubjectTemplateId?: string;
+  emailSubjectTemplateEn?: string;
+}
+
 export interface DmAnglePair {
   id: string;
   en: string;
@@ -81,6 +92,7 @@ export interface DmProfileConfig {
     enterprise?: DmAnglePair;
     web?: DmAnglePair;
   };
+  draftPreferences?: DraftPreferences;
 }
 
 export interface DmWarning {

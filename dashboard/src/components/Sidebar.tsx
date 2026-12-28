@@ -9,7 +9,14 @@ import {
   Search,
   SlidersHorizontal,
 } from 'lucide-react';
-import type { LeadFilters, LeadStatus, RunRecord, StatsResponse, WorkMode } from '../types.ts';
+import type {
+  LeadFilters,
+  LeadStatus,
+  ProfileSummaryResponse,
+  RunRecord,
+  StatsResponse,
+  WorkMode,
+} from '../types.ts';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -18,6 +25,7 @@ interface SidebarProps {
   onChange: (patch: Partial<LeadFilters>) => void;
   stats: StatsResponse | null;
   runs: RunRecord[];
+  profileSummary?: ProfileSummaryResponse | null;
 }
 
 const STATUS_ITEMS: Array<{ id: LeadStatus | 'all'; label: string; icon: typeof Inbox }> = [
@@ -35,6 +43,7 @@ export function Sidebar({
   onChange,
   stats,
   runs,
+  profileSummary,
 }: SidebarProps) {
   if (collapsed) {
     return (
@@ -187,10 +196,18 @@ export function Sidebar({
           >
             <option value="all">All Locations</option>
             <option value="indonesia">Indonesia (All)</option>
-            <option value="home">Malang (Home)</option>
-            <option value="east-java">East Java / Surabaya</option>
+            <option value="home">
+              {profileSummary?.homeCity
+                ? `${profileSummary.homeCity.charAt(0).toUpperCase()}${profileSummary.homeCity.slice(1)} (Home)`
+                : 'Home City'}
+            </option>
+            <option value="east-java">
+              {profileSummary?.preferredCities?.length
+                ? `Preferred (${profileSummary.preferredCities.slice(0, 2).join(', ')})`
+                : 'Preferred Cities'}
+            </option>
             <option value="remote">Remote</option>
-            <option value="domestic">Domestic (Jakarta/Bali/etc.)</option>
+            <option value="domestic">Domestic</option>
           </select>
         </div>
 

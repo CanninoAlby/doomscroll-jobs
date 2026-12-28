@@ -1,21 +1,32 @@
 import type {
   AccountsResponse,
+  AccountsSettingsConfig,
   ClassifySnapshot,
   CuratedAccountEntry,
   DatasetKind,
   DiscoveredAccountRecord,
   DmLanguage,
   DmPrefillResponse,
+  DmPreviewResponse,
+  DmProfileConfig,
   DmWarning,
+  EnvSettingsPatch,
+  EnvSettingsView,
   FeedbackReport,
   LeadFilters,
   LeadRecord,
   LeadStatus,
   PerRoleCvFitItem,
+  ProfileConfig,
+  ProfileSummaryResponse,
   RunRecord,
+  ScoringConfig,
   ScrapeSnapshot,
+  SettingsPayload,
+  SourcesFileConfig,
   SourceSummary,
   StatsResponse,
+  TestLlmResponse,
 } from './types.ts';
 
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
@@ -293,4 +304,102 @@ export async function cancelScrapeJob(): Promise<{ ok: boolean; snapshot: Scrape
 
 export async function triggerFixLogin(): Promise<{ ok: boolean; message: string }> {
   return jsonFetch('/api/auth/login', { method: 'POST' });
+}
+
+export async function fetchProfileSummary(): Promise<ProfileSummaryResponse> {
+  return jsonFetch('/api/profile');
+}
+
+export async function fetchSettings(): Promise<SettingsPayload> {
+  return jsonFetch('/api/settings');
+}
+
+async function putSettings<T>(url: string, payload: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as T & { ok?: boolean; errors?: string[]; error?: string };
+  if (!res.ok) {
+    const err = new Error(
+      data.errors?.join('; ') || data.error || `HTTP ${res.status}`
+    ) as Error & { errors?: string[] };
+    err.errors = data.errors ?? (data.error ? [data.error] : [`HTTP ${res.status}`]);
+    throw err;
+  }
+  return data;
+}
+
+export async function saveSourcesSettings(
+  payload: SourcesFileConfig
+): Promise<{ ok: boolean; sources: SourcesFileConfig }> {
+  return putSettings('/api/settings/sources', payload);
+}
+
+export async function saveAccountsSettings(
+  payload: AccountsSettingsConfig
+): Promise<{ ok: boolean; accounts: AccountsSettingsConfig }> {
+  return putSettings('/api/settings/accounts', payload);
+}
+
+export async function saveDmProfileSettings(
+  payload: DmProfileConfig
+): Promise<{ ok: boolean; dmProfile: DmProfileConfig; isLocalDmProfile: boolean }> {
+  return putSettings('/api/settings/dm-profile', payload);
+}
+
+export async function saveProfileSettings(
+  payload: ProfileConfig
+): Promise<{ ok: boolean; profile: ProfileConfig; rescoreRecommended?: boolean }> {
+  return putSettings('/api/settings/profile', payload);
+}
+
+export async function saveScoringSettings(
+  payload: ScoringConfig
+): Promise<{ ok: boolean; scoring: ScoringConfig; rescoreRecommended?: boolean }> {
+  return putSettings('/api/settings/scoring', payload);
+}
+
+export async function saveEnvSettings(
+  payload: EnvSettingsPatch
+): Promise<{ ok: boolean; env: EnvSettingsView }> {
+  return putSettings('/api/settings/env', payload);
+}
+
+export async function previewDmSettings(payload: {
+  dmProfile: DmProfileConfig;
+  leadId?: number | null;
+  language?: DmLanguage;
+  kind?: 'dm' | 'email';
+  useLlm?: boolean;
+}): Promise<DmPreviewResponse> {
+  const res = await fetch('/api/settings/dm-preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json()) as DmPreviewResponse & { errors?: string[]; error?: string };
+  if (!res.ok) {
+    const err = new Error(data.errors?.join('; ') || data.error || `HTTP ${res.status}`) as Error & {
+      errors?: string[];
+    };
+    err.errors = data.errors ?? [err.message];
+    throw err;
+  }
+  return data;
+}
+
+export async function testLlmConnection(payload: {
+  llmProvider: 'opencode' | 'http';
+  opencodeModel: string;
+  llmApiUrl: string;
+  llmModel: string;
+  llmApiKey?: string;
+}): Promise<TestLlmResponse> {
+  return jsonFetch('/api/settings/test-llm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
 }

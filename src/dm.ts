@@ -221,13 +221,24 @@ function pickPersonalizedAngle(
   return null;
 }
 
+function resolveDraftLanguage(
+  lead: LeadRecord,
+  dmProfile: DmProfileConfig,
+  explicit?: DmLanguage
+): DmLanguage {
+  if (explicit === 'id' || explicit === 'en') return explicit;
+  const pref = dmProfile.draftPreferences?.defaultLanguage;
+  if (pref === 'id' || pref === 'en') return pref;
+  return detectPostLanguage(lead);
+}
+
 export function generateDeterministicDm(
   lead: LeadRecord,
   cvProfile: ProfileConfig,
   dmProfile: DmProfileConfig,
   options: { language?: DmLanguage; role?: string } = {}
 ): { draft: string; language: DmLanguage; role: string } {
-  const language = options.language ?? detectPostLanguage(lead);
+  const language = resolveDraftLanguage(lead, dmProfile, options.language);
   const role = options.role?.trim() || pickBestRole(lead);
   const primaryStack = dmProfile.primaryStack?.trim() || cvProfile.skills.core[0]?.name || 'software development';
   const otherSkills = selectAdditionalSkills(lead, cvProfile, primaryStack);
@@ -328,12 +339,23 @@ function resolveEmailSubject(
   lead: LeadRecord,
   role: string,
   fullName: string,
-  language: DmLanguage
+  language: DmLanguage,
+  dmProfile?: DmProfileConfig
 ): string {
   if (lead.emailSubjectHint) {
     return lead.emailSubjectHint
       .replace(/\[\s*(?:position|role|posisi|job\s*title)\s*\]/gi, role)
       .replace(/\[\s*(?:full\s*name|nama\s*lengkap|name|nama)\s*\]/gi, fullName)
+      .trim();
+  }
+  const customTemplate =
+    language === 'id'
+      ? dmProfile?.draftPreferences?.emailSubjectTemplateId?.trim()
+      : dmProfile?.draftPreferences?.emailSubjectTemplateEn?.trim();
+  if (customTemplate) {
+    return customTemplate
+      .replace(/\{\s*role\s*\}|\[\s*(?:position|role|posisi|job\s*title)\s*\]/gi, role)
+      .replace(/\{\s*fullName\s*\}|\[\s*(?:full\s*name|nama\s*lengkap|name|nama)\s*\]/gi, fullName)
       .trim();
   }
   return language === 'id'
@@ -347,7 +369,7 @@ export function generateDeterministicEmail(
   dmProfile: DmProfileConfig,
   options: { language?: DmLanguage; role?: string } = {}
 ): { subject: string; body: string; language: DmLanguage; role: string } {
-  const language = options.language ?? detectPostLanguage(lead);
+  const language = resolveDraftLanguage(lead, dmProfile, options.language);
   const role = options.role?.trim() || pickBestRole(lead);
   const primaryStack = dmProfile.primaryStack?.trim() || cvProfile.skills.core[0]?.name || 'software development';
   const otherSkills = selectAdditionalSkills(lead, cvProfile, primaryStack);
@@ -374,7 +396,7 @@ export function generateDeterministicEmail(
   const isRemote = lead.workMode === 'Remote' || lead.locationTier === 'remote';
   const isHomeOrEastJava = lead.locationTier === 'home' || lead.locationTier === 'east-java';
 
-  const subject = resolveEmailSubject(lead, role, dmProfile.fullName, language);
+  const subject = resolveEmailSubject(lead, role, dmProfile.fullName, language, dmProfile);
 
   const linkLines: string[] = [];
   if (dmProfile.cvUrl.trim()) {
@@ -535,7 +557,17 @@ export async function generateDraftWithLlm(params: {
   if (dmProfile.portfolioUrl.trim()) requiredUrls.push(dmProfile.portfolioUrl.trim());
 
   const requiredLinksBlock = requiredUrls.map((u) => `- ${u}`).join('\n');
-  const maxWords = kind === 'dm' ? 180 : 260;
+  const dmMax = dmProfile.draftPreferences?.dmMaxWords;
+  const emailMax = dmProfile.draftPreferences?.emailMaxWords;
+  const maxWords =
+    kind === 'dm'
+      ? typeof dmMax === 'number' && dmMax >= 40 && dmMax <= 600
+        ? Math.round(dmMax)
+        : 180
+      : typeof emailMax === 'number' && emailMax >= 60 && emailMax <= 800
+      ? Math.round(emailMax)
+      : 260;
+  const customToneNotes = dmProfile.draftPreferences?.customToneNotes?.trim();
 
   const prompt = [
     `Write a tailored job application ${kind === 'dm' ? 'Threads/Instagram DM' : 'email body (no Subject: header)'} in ${langLabel}.`,
@@ -555,6 +587,7 @@ export async function generateDraftWithLlm(params: {
     '- Let the CV link hold deep bullet lists when details don\'t add value here, and give brief concrete context where it actually helps connect to what the post is building.',
     '- Lead with confidence, never apologize for gaps or sound like a timid beginner. Never write self-disqualifying lines like "I don\'t have 3 years of experience", "I just started learning", or "I haven\'t done this professionally yet". State clearly what you HAVE built and worked on, and when a role leans into an adjacent tool or domain, frame your hands-on work and interest directly without overclaiming fake production years or titles.',
     '- Close lightly without pushing for a call/chat/meeting — just let them know you\'re reachable here or by email if they want to know more.',
+    ...(customToneNotes ? [`- Additional user style/tone notes: ${customToneNotes}`] : []),
     `- Aim loosely around ${maxWords} words or fewer depending on how rich the post is (shorter is fine for brief posts, take a bit more room when it helps tell the story well). Output ONLY the final ${kind === 'dm' ? 'DM' : 'email body'} text with no commentary or markdown fences.`,
     '',
     '--- VERIFIED CV FACT SHEET ---',

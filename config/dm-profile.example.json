@@ -23,5 +23,13 @@
       "id": "Saya terbiasa mengerjakan pengembangan dari sisi backend API hingga antarmuka web.",
       "en": "I am comfortable working end-to-end across backend APIs and web interfaces."
     }
+  },
+  "draftPreferences": {
+    "defaultLanguage": "auto",
+    "dmMaxWords": 180,
+    "emailMaxWords": 260,
+    "customToneNotes": "",
+    "emailSubjectTemplateId": "Lamaran {role} - {fullName}",
+    "emailSubjectTemplateEn": "Application: {role} - {fullName}"
   }
 }

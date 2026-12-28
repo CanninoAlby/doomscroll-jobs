@@ -101,10 +101,14 @@ export async function runOpenCodePrompt(
   });
 }
 
-export async function runHttpLlmPrompt(prompt: string, timeoutMs = 20_000): Promise<string> {
-  const apiUrl = process.env.LLM_API_URL?.trim();
-  const model = process.env.LLM_MODEL?.trim();
-  const apiKey = process.env.LLM_API_KEY?.trim();
+export async function runHttpLlmPrompt(
+  prompt: string,
+  timeoutMs = 20_000,
+  overrides?: { apiUrl?: string; model?: string; apiKey?: string }
+): Promise<string> {
+  const apiUrl = (overrides?.apiUrl ?? process.env.LLM_API_URL)?.trim();
+  const model = (overrides?.model ?? process.env.LLM_MODEL)?.trim();
+  const apiKey = (overrides?.apiKey ?? process.env.LLM_API_KEY)?.trim();
   if (!apiUrl || !model) {
     throw new Error('HTTP LLM requested but LLM_API_URL / LLM_MODEL is not set.');
   }

@@ -8,7 +8,7 @@
     "build:server": "tsc -p tsconfig.json",
     "build:dashboard": "npm --prefix dashboard run build",
     "build": "npm run build:server && npm run build:dashboard",
-    "test": "node --test dist/tests/scorer.test.js dist/tests/dm.test.js dist/tests/db-merge.test.js dist/tests/dedupe.test.js dist/tests/accounts.test.js",
+    "test": "node --test dist/tests/scorer.test.js dist/tests/dm.test.js dist/tests/db-merge.test.js dist/tests/dedupe.test.js dist/tests/accounts.test.js dist/tests/settings.test.js",
     "test:dev": "npm run build:server && npm test",
     "login": "node dist/src/cli.js login",
     "probe": "node dist/src/cli.js probe",
