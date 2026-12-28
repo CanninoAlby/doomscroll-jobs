@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { saveJsonConfig } from '../src/config.js';
 import { generateDeterministicDm, generateDeterministicEmail } from '../src/dm.js';
+import { evaluatePost } from '../src/scorer.js';
 import {
   buildSamplePreviewLead,
   loadExampleJson,
@@ -158,6 +160,89 @@ describe('Settings validators & persistence', () => {
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;
       }
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('validates scoring bounds, duplicate ids, threshold ordering, and lowercases preferredTags', () => {
+    const scoring = loadExampleJson<ScoringConfig>(root, 'scoring.example.json');
+    const bad = {
+      ...scoring,
+      thresholds: { minPassPinScore: 80, highPriorityPinScore: 50, minPassCvScore: 150 },
+      pinWeights: { ...scoring.pinWeights, hiringIntent: 200 },
+      roles: [scoring.roles[0], scoring.roles[0]],
+      negativeHardExclusions: [
+        scoring.negativeHardExclusions[0],
+        scoring.negativeHardExclusions[0],
+      ],
+      preferredTags: ['TechThreads', 'techthreads', 'LokerIT'],
+    };
+    const res = validateScoringConfig(bad);
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.ok(res.errors.some((e) => e.includes('highPriorityPinScore')));
+      assert.ok(res.errors.some((e) => e.includes('minPassCvScore')));
+      assert.ok(res.errors.some((e) => e.includes('hiringIntent')));
+      assert.ok(res.errors.some((e) => e.includes('Duplicate role id')));
+      assert.ok(res.errors.some((e) => e.includes('Duplicate negativeHardExclusions reason')));
+    }
+
+    const normalized = validateScoringConfig({
+      ...scoring,
+      preferredTags: ['TechThreads', 'techthreads', 'LokerIT'],
+    });
+    assert.equal(normalized.ok, true);
+    if (normalized.ok) {
+      assert.deepEqual(normalized.value.preferredTags, ['techthreads', 'lokerit']);
+    }
+  });
+
+  it('escapes regex chars in homeCity, uses dynamic location label, and matches preferredTags case-insensitively', () => {
+    const profile = loadExampleJson<ProfileConfig>(root, 'profile.example.json');
+    const scoring = loadExampleJson<ScoringConfig>(root, 'scoring.example.json');
+    const customProfile: ProfileConfig = {
+      ...profile,
+      location: {
+        ...profile.location,
+        homeCity: 'st. louis (west)',
+        preferredCities: ['bandung'],
+      },
+    };
+    const customScoring: ScoringConfig = {
+      ...scoring,
+      preferredTags: ['TechThreads'],
+    };
+    const evalRes = evaluatePost(
+      {
+        url: 'https://www.threads.com/@a/post/99',
+        author: 'recruiter',
+        text: "We're hiring Backend Developer in St. Louis (West). Stack: TypeScript, Node.js. DM CV.",
+        threadParts: [],
+        links: [],
+        tag: 'techthreads',
+        postedAt: '2026-12-20',
+        sourceId: 'test',
+      },
+      customProfile,
+      customScoring
+    );
+    assert.equal(evalRes.extracted.locationTier, 'home');
+    assert.ok(evalRes.pinBreakdown.some((b) => b.key === 'preferredTag'));
+    const locBreak = evalRes.cvBreakdown.find((b) => b.key === 'location');
+    assert.ok(locBreak && !locBreak.label.includes('Malang'), `Unexpected hardcoded label: ${locBreak?.label}`);
+  });
+
+  it('saves config JSON atomically without leaving .tmp files behind', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-atomic-cfg-'));
+    try {
+      saveJsonConfig('sample.json', { hello: 'world' }, tmpDir);
+      const files = fs.readdirSync(path.join(tmpDir, 'config'));
+      assert.deepEqual(files, ['sample.json']);
+      assert.deepEqual(
+        JSON.parse(fs.readFileSync(path.join(tmpDir, 'config', 'sample.json'), 'utf8')),
+        { hello: 'world' }
+      );
+    } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

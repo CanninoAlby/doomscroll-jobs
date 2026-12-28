@@ -72,6 +72,28 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
   });
 }
 
+async function readJsonBody(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  allowEmpty = false
+): Promise<{ ok: true; value: unknown } | { ok: false }> {
+  const raw = await readBody(req);
+  if (!raw.trim()) {
+    if (allowEmpty) return { ok: true, value: {} };
+    sendJson(res, 400, { ok: false, errors: ['Request body is empty.'] });
+    return { ok: false };
+  }
+  try {
+    return { ok: true, value: JSON.parse(raw) as unknown };
+  } catch (err) {
+    sendJson(res, 400, {
+      ok: false,
+      errors: [`Invalid JSON body: ${(err as Error).message}`],
+    });
+    return { ok: false };
+  }
+}
+
 function parseDataset(value: string | null): DatasetKind {
   return value === 'accounts' ? 'accounts' : 'search';
 }
@@ -699,9 +721,9 @@ export function startDashboardServer(
       }
 
       if (pathname === '/api/settings/sources' && req.method === 'PUT') {
-        const raw = await readBody(req);
-        const parsed = JSON.parse(raw) as unknown;
-        const result = validateSourcesConfig(parsed);
+        const body = await readJsonBody(req, res);
+        if (!body.ok) return;
+        const result = validateSourcesConfig(body.value);
         if (!result.ok) {
           return sendJson(res, 400, { ok: false, errors: result.errors });
         }
@@ -711,9 +733,9 @@ export function startDashboardServer(
       }
 
       if (pathname === '/api/settings/accounts' && req.method === 'PUT') {
-        const raw = await readBody(req);
-        const parsed = JSON.parse(raw) as unknown;
-        const result = validateAccountsSettings(parsed, configs.accounts.accounts);
+        const body = await readJsonBody(req, res);
+        if (!body.ok) return;
+        const result = validateAccountsSettings(body.value, configs.accounts.accounts);
         if (!result.ok) {
           return sendJson(res, 400, { ok: false, errors: result.errors });
         }
@@ -734,9 +756,9 @@ export function startDashboardServer(
       }
 
       if (pathname === '/api/settings/dm-profile' && req.method === 'PUT') {
-        const raw = await readBody(req);
-        const parsed = JSON.parse(raw) as unknown;
-        const result = validateDmProfileConfig(parsed);
+        const body = await readJsonBody(req, res);
+        if (!body.ok) return;
+        const result = validateDmProfileConfig(body.value);
         if (!result.ok) {
           return sendJson(res, 400, { ok: false, errors: result.errors });
         }
@@ -745,9 +767,9 @@ export function startDashboardServer(
       }
 
       if (pathname === '/api/settings/profile' && req.method === 'PUT') {
-        const raw = await readBody(req);
-        const parsed = JSON.parse(raw) as unknown;
-        const result = validateProfileConfig(parsed);
+        const body = await readJsonBody(req, res);
+        if (!body.ok) return;
+        const result = validateProfileConfig(body.value);
         if (!result.ok) {
           return sendJson(res, 400, { ok: false, errors: result.errors });
         }
@@ -757,9 +779,9 @@ export function startDashboardServer(
       }
 
       if (pathname === '/api/settings/scoring' && req.method === 'PUT') {
-        const raw = await readBody(req);
-        const parsed = JSON.parse(raw) as unknown;
-        const result = validateScoringConfig(parsed);
+        const body = await readJsonBody(req, res);
+        if (!body.ok) return;
+        const result = validateScoringConfig(body.value);
         if (!result.ok) {
           return sendJson(res, 400, { ok: false, errors: result.errors });
         }
@@ -768,10 +790,35 @@ export function startDashboardServer(
         return sendJson(res, 200, { ok: true, scoring: result.value, rescoreRecommended: true });
       }
 
+      if (pathname === '/api/settings/profile-and-scoring' && req.method === 'PUT') {
+        const body = await readJsonBody(req, res);
+        if (!body.ok) return;
+        const payload = body.value as { profile?: unknown; scoring?: unknown };
+        const pRes = validateProfileConfig(payload?.profile);
+        const sRes = validateScoringConfig(payload?.scoring);
+        const combinedErrors = [
+          ...(pRes.ok ? [] : pRes.errors.map((e) => `profile: ${e}`)),
+          ...(sRes.ok ? [] : sRes.errors.map((e) => `scoring: ${e}`)),
+        ];
+        if (combinedErrors.length > 0 || !pRes.ok || !sRes.ok) {
+          return sendJson(res, 400, { ok: false, errors: combinedErrors });
+        }
+        saveJsonConfig('profile.json', pRes.value, paths.root);
+        saveJsonConfig('scoring.json', sRes.value, paths.root);
+        configs.profile = pRes.value;
+        configs.scoring = sRes.value;
+        return sendJson(res, 200, {
+          ok: true,
+          profile: pRes.value,
+          scoring: sRes.value,
+          rescoreRecommended: true,
+        });
+      }
+
       if (pathname === '/api/settings/env' && req.method === 'PUT') {
-        const raw = await readBody(req);
-        const parsed = JSON.parse(raw) as unknown;
-        const result = validateEnvPatch(parsed);
+        const body = await readJsonBody(req, res);
+        if (!body.ok) return;
+        const result = validateEnvPatch(body.value);
         if (!result.ok) {
           return sendJson(res, 400, { ok: false, errors: result.errors });
         }
@@ -780,16 +827,15 @@ export function startDashboardServer(
       }
 
       if (pathname === '/api/settings/dm-preview' && req.method === 'POST') {
-        const raw = await readBody(req);
-        const body = raw.trim()
-          ? (JSON.parse(raw) as {
-              dmProfile?: unknown;
-              leadId?: number | null;
-              language?: DmLanguage;
-              kind?: 'dm' | 'email';
-              useLlm?: boolean;
-            })
-          : {};
+        const parsedBody = await readJsonBody(req, res, true);
+        if (!parsedBody.ok) return;
+        const body = parsedBody.value as {
+          dmProfile?: unknown;
+          leadId?: number | null;
+          language?: DmLanguage;
+          kind?: 'dm' | 'email';
+          useLlm?: boolean;
+        };
         const validated = body.dmProfile
           ? validateDmProfileConfig(body.dmProfile)
           : { ok: true as const, value: loadDmProfile(paths.root).profile };
@@ -846,16 +892,15 @@ export function startDashboardServer(
       }
 
       if (pathname === '/api/settings/test-llm' && req.method === 'POST') {
-        const raw = await readBody(req);
-        const body = raw.trim()
-          ? (JSON.parse(raw) as {
-              llmProvider?: 'opencode' | 'http';
-              opencodeModel?: string;
-              llmApiUrl?: string;
-              llmModel?: string;
-              llmApiKey?: string;
-            })
-          : {};
+        const parsedBody = await readJsonBody(req, res, true);
+        if (!parsedBody.ok) return;
+        const body = parsedBody.value as {
+          llmProvider?: 'opencode' | 'http';
+          opencodeModel?: string;
+          llmApiUrl?: string;
+          llmModel?: string;
+          llmApiKey?: string;
+        };
         const provider =
           body.llmProvider === 'http' || body.llmProvider === 'opencode'
             ? body.llmProvider

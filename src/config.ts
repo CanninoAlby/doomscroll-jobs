@@ -98,7 +98,9 @@ export function saveJsonConfig(filename: string, data: unknown, root = PROJECT_R
   const configDir = path.join(root, 'config');
   fs.mkdirSync(configDir, { recursive: true });
   const filePath = path.join(configDir, filename);
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  fs.renameSync(tmpPath, filePath);
 }
 
 export function saveAccountsConfig(accounts: AccountsFileConfig, root = PROJECT_ROOT): void {

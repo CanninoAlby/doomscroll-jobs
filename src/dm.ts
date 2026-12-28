@@ -3,7 +3,6 @@ import path from 'node:path';
 import {
   getDraftLlmProvider,
   getOpenCodeModel,
-  isLlmEnabled,
   runHttpLlmPrompt,
   runOpenCodePrompt,
 } from './llm.js';
@@ -607,7 +606,7 @@ export async function generateDraftWithLlm(params: {
     let rawOutput = '';
     let model = '';
 
-    if (provider === 'http' && isLlmEnabled()) {
+    if (provider === 'http') {
       rawOutput = await runHttpLlmPrompt(prompt, 30_000);
       model = process.env.LLM_MODEL?.trim() || 'http-llm';
     } else {

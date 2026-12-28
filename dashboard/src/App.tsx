@@ -145,6 +145,7 @@ export default function App() {
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [runs, setRuns] = useState<RunRecord[]>([]);
   const [profileSummary, setProfileSummary] = useState<ProfileSummaryResponse | null>(null);
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const [selectedLead, setSelectedLead] = useState<LeadRecord | null>(null);
   const persistedSelectedIdRef = useRef<number | null>(loadUiState().selectedLeadId ?? null);
   const [loading, setLoading] = useState(false);
@@ -312,7 +313,15 @@ export default function App() {
     setFilters((prev) => ({ ...prev, ...patch }));
   };
 
+  const confirmLeaveSettings = () => {
+    if (activeView === 'settings' && settingsDirty) {
+      return window.confirm('You have unsaved settings changes. Leave Settings anyway?');
+    }
+    return true;
+  };
+
   const handleDatasetChange = (dataset: DatasetKind) => {
+    if (!confirmLeaveSettings()) return;
     setActiveView(dataset);
     if (dataset === filters.dataset && activeView !== 'tracker' && activeView !== 'settings') return;
     setSelectedLead(null);
@@ -327,12 +336,19 @@ export default function App() {
   };
 
   const handleOpenSettings = () => {
+    if (activeView === 'settings') {
+      if (!confirmLeaveSettings()) return;
+      setSelectedLead(null);
+      setActiveView(filters.dataset);
+      return;
+    }
     setSelectedLead(null);
-    setActiveView((prev) => (prev === 'settings' ? filters.dataset : 'settings'));
+    setActiveView('settings');
   };
 
   const handleOpenTracker = () => {
     if (activeView === 'tracker') return;
+    if (!confirmLeaveSettings()) return;
     setSelectedLead(null);
     setActiveView('tracker');
   };
@@ -389,6 +405,16 @@ export default function App() {
     try {
       const res = await triggerRescore(filters.dataset);
       showToast(`Rescored ${res.rescored} leads`);
+      await refresh();
+    } catch (err) {
+      showToast(`Rescore failed: ${(err as Error).message}`);
+    }
+  };
+
+  const handleRescoreAll = async () => {
+    try {
+      const res = await triggerRescore();
+      showToast(`Rescored ${res.rescored} leads across all datasets`);
       await refresh();
     } catch (err) {
       showToast(`Rescore failed: ${(err as Error).message}`);
@@ -762,8 +788,9 @@ export default function App() {
         {activeView === 'settings' ? (
           <SettingsView
             onNotify={showToast}
-            onRescore={handleRescore}
+            onRescore={handleRescoreAll}
             onProfileUpdated={() => void refreshProfileSummary()}
+            onDirtyChange={setSettingsDirty}
           />
         ) : activeView === 'tracker' ? (
           <TrackerView

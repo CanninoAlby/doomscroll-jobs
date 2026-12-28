@@ -635,6 +635,18 @@ export function validateScoringConfig(input: unknown): ValidationResult<ScoringC
     ['minPassPinScore', 'highPriorityPinScore', 'minPassCvScore'] as const,
     'thresholds'
   );
+  for (const k of ['minPassPinScore', 'highPriorityPinScore', 'minPassCvScore'] as const) {
+    if (thresholds[k] !== undefined && (thresholds[k] < 0 || thresholds[k] > 100)) {
+      errors.push(`thresholds.${k} must be between 0 and 100.`);
+    }
+  }
+  if (
+    thresholds.minPassPinScore !== undefined &&
+    thresholds.highPriorityPinScore !== undefined &&
+    thresholds.highPriorityPinScore < thresholds.minPassPinScore
+  ) {
+    errors.push('thresholds.highPriorityPinScore cannot be lower than thresholds.minPassPinScore.');
+  }
   const pinWeights = checkNumberMap(
     input.pinWeights,
     [
@@ -649,6 +661,11 @@ export function validateScoringConfig(input: unknown): ValidationResult<ScoringC
     ] as const,
     'pinWeights'
   );
+  for (const [k, v] of Object.entries(pinWeights)) {
+    if (v < -100 || v > 100) {
+      errors.push(`pinWeights.${k} must be between -100 and 100.`);
+    }
+  }
   const cvWeights = checkNumberMap(
     input.cvWeights,
     [
@@ -667,6 +684,11 @@ export function validateScoringConfig(input: unknown): ValidationResult<ScoringC
     ] as const,
     'cvWeights'
   );
+  for (const [k, v] of Object.entries(cvWeights)) {
+    if (v < -100 || v > 100) {
+      errors.push(`cvWeights.${k} must be between -100 and 100.`);
+    }
+  }
 
   const hiringIntentPatterns = validateRegexList(
     input.hiringIntentPatterns,
@@ -675,6 +697,7 @@ export function validateScoringConfig(input: unknown): ValidationResult<ScoringC
   );
 
   const negativeHardExclusions: ScoringConfig['negativeHardExclusions'] = [];
+  const seenExclusionReasons = new Set<string>();
   if (!Array.isArray(input.negativeHardExclusions)) {
     errors.push('negativeHardExclusions must be an array.');
   } else {
@@ -685,6 +708,10 @@ export function validateScoringConfig(input: unknown): ValidationResult<ScoringC
       }
       const reason = typeof rule.reason === 'string' ? rule.reason.trim() : '';
       if (!reason) errors.push(`negativeHardExclusions[${i}].reason is required.`);
+      else if (seenExclusionReasons.has(reason.toLowerCase())) {
+        errors.push(`Duplicate negativeHardExclusions reason "${reason}".`);
+      }
+      seenExclusionReasons.add(reason.toLowerCase());
       const patterns = validateRegexList(
         rule.patterns,
         `negativeHardExclusions[${i}].patterns`,
@@ -697,6 +724,7 @@ export function validateScoringConfig(input: unknown): ValidationResult<ScoringC
   }
 
   const roles: ScoringConfig['roles'] = [];
+  const seenRoleIds = new Set<string>();
   if (!Array.isArray(input.roles)) {
     errors.push('roles must be an array.');
   } else {
@@ -716,6 +744,8 @@ export function validateScoringConfig(input: unknown): ValidationResult<ScoringC
           ? role.priority
           : null;
       if (!id) errors.push(`roles[${i}].id is required.`);
+      else if (seenRoleIds.has(id.toLowerCase())) errors.push(`Duplicate role id "${id}".`);
+      seenRoleIds.add(id.toLowerCase());
       if (!label) errors.push(`roles[${i}].label is required.`);
       if (!category) errors.push(`roles[${i}].category must be dev | eng | non-dev.`);
       if (!priority) errors.push(`roles[${i}].priority must be boost | normal | penalty.`);
@@ -726,8 +756,11 @@ export function validateScoringConfig(input: unknown): ValidationResult<ScoringC
     });
   }
 
-  const preferredTags = asStringArray(input.preferredTags);
-  if (!preferredTags) errors.push('preferredTags must be an array of strings.');
+  const rawPreferredTags = asStringArray(input.preferredTags);
+  if (!rawPreferredTags) errors.push('preferredTags must be an array of strings.');
+  const preferredTags = rawPreferredTags
+    ? Array.from(new Set(rawPreferredTags.map((t) => t.toLowerCase())))
+    : [];
 
   const ac = isRecord(input.applyChannelPatterns) ? input.applyChannelPatterns : {};
   if (!isRecord(input.applyChannelPatterns)) errors.push('applyChannelPatterns object is required.');

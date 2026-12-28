@@ -361,6 +361,18 @@ export async function saveScoringSettings(
   return putSettings('/api/settings/scoring', payload);
 }
 
+export async function saveProfileAndScoringSettings(payload: {
+  profile: ProfileConfig;
+  scoring: ScoringConfig;
+}): Promise<{
+  ok: boolean;
+  profile: ProfileConfig;
+  scoring: ScoringConfig;
+  rescoreRecommended?: boolean;
+}> {
+  return putSettings('/api/settings/profile-and-scoring', payload);
+}
+
 export async function saveEnvSettings(
   payload: EnvSettingsPatch
 ): Promise<{ ok: boolean; env: EnvSettingsView }> {

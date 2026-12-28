@@ -4,6 +4,18 @@ function compileRegex(pattern: string, flags = 'i'): RegExp {
   return new RegExp(pattern, flags);
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildTermRegex(term: string): RegExp {
+  const trimmed = term.trim();
+  const escaped = escapeRegex(trimmed).replace(/\s+/g, '\\s+');
+  const prefix = /^\w/.test(trimmed) ? '\\b' : '(?<!\\w)';
+  const suffix = /\w$/.test(trimmed) ? '\\b' : '(?!\\w)';
+  return new RegExp(`${prefix}${escaped}${suffix}`, 'i');
+}
+
 function capitalize(word: string): string {
   return word
     .split(/\s+/)
@@ -43,19 +55,19 @@ function detectLocation(
 ): { location: string; locationTier: ExtractedFields['locationTier'] } {
   const lower = text.toLowerCase();
 
-  if (new RegExp(`\\b${profile.location.homeCity}\\b`, 'i').test(lower)) {
+  if (profile.location.homeCity.trim() && buildTermRegex(profile.location.homeCity).test(lower)) {
     return { location: capitalize(profile.location.homeCity), locationTier: 'home' };
   }
 
   for (const city of profile.location.preferredCities) {
-    if (new RegExp(`\\b${city}\\b`, 'i').test(lower)) {
+    if (city.trim() && buildTermRegex(city).test(lower)) {
       return { location: capitalize(city), locationTier: 'east-java' };
     }
   }
 
   for (const city of profile.location.domesticCities) {
-    if (city === 'indonesia') continue;
-    if (new RegExp(`\\b${city}\\b`, 'i').test(lower)) {
+    if (city === 'indonesia' || !city.trim()) continue;
+    if (buildTermRegex(city).test(lower)) {
       return { location: capitalize(city), locationTier: 'domestic' };
     }
   }

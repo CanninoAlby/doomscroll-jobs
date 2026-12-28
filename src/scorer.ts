@@ -276,15 +276,16 @@ export function evaluatePost(
 
   const tagLower = (post.tag ?? '').toLowerCase();
   const textLower = combinedText.toLowerCase();
-  const matchedTag = scoring.preferredTags.find(
-    (t) => tagLower.includes(t) || textLower.includes(`#${t.replace(/\s+/g, '')}`)
-  );
+  const matchedTag = scoring.preferredTags.find((t) => {
+    const norm = t.trim().toLowerCase();
+    return norm.length > 0 && (tagLower.includes(norm) || textLower.includes(`#${norm.replace(/\s+/g, '')}`));
+  });
   if (matchedTag) {
     pinBreakdown.push({
       key: 'preferredTag',
       label: 'Preferred Tag',
       points: scoring.pinWeights.preferredTag,
-      detail: `#${matchedTag}`,
+      detail: `#${matchedTag.trim().toLowerCase()}`,
     });
   }
 
@@ -301,11 +302,17 @@ export function evaluatePost(
 
   // --- CV FIT SCORE ---
   const cvBreakdown: ScoreBreakdownItem[] = [];
+  const homeCityLabel = profile.location.homeCity
+    ? profile.location.homeCity
+        .split(/\s+/)
+        .map((w) => (w ? w[0]!.toUpperCase() + w.slice(1) : ''))
+        .join(' ')
+    : 'Home City';
 
   if (extracted.locationTier === 'home' || extracted.locationTier === 'east-java') {
     cvBreakdown.push({
       key: 'location',
-      label: 'Malang / East Java',
+      label: `${homeCityLabel} / Preferred`,
       points: scoring.cvWeights.homeOrEastJavaBonus,
       detail: `${extracted.location} (${extracted.workMode})`,
     });
@@ -314,7 +321,7 @@ export function evaluatePost(
       key: 'location',
       label: 'Remote Friendly',
       points: scoring.cvWeights.remoteBonus,
-      detail: 'No relocation needed from Malang',
+      detail: `No relocation needed from ${homeCityLabel}`,
     });
   } else if (extracted.locationTier === 'domestic') {
     cvBreakdown.push({

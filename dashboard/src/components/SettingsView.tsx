@@ -22,8 +22,7 @@ import {
   saveAccountsSettings,
   saveDmProfileSettings,
   saveEnvSettings,
-  saveProfileSettings,
-  saveScoringSettings,
+  saveProfileAndScoringSettings,
   saveSourcesSettings,
   testLlmConnection,
 } from '../api.ts';
@@ -43,9 +42,12 @@ import type {
 } from '../types.ts';
 import {
   ErrorBox,
+  ExclusionRulesEditor,
   Field,
   INPUT_CLS,
   NumberInput,
+  PatternListEditor,
+  RoleRulesEditor,
   SectionActionBar,
   SkillRulesEditor,
   TagListEditor,
@@ -57,7 +59,40 @@ interface SettingsViewProps {
   onNotify: (msg: string) => void;
   onRescore: () => Promise<void>;
   onProfileUpdated: () => void;
+  onDirtyChange?: (hasDirty: boolean) => void;
 }
+
+const PIN_WEIGHT_META: Record<
+  keyof ScoringConfig['pinWeights'],
+  { label: string; hint: string }
+> = {
+  hiringIntent: { label: 'Hiring Intent', hint: 'Post clearly says hiring / loker' },
+  roleMatch: { label: 'Dev / Eng Role Match', hint: 'Matches a tech role rule' },
+  fullStackWebBoost: { label: 'Boosted Role Bonus', hint: 'Priority "boost" roles' },
+  locationOrRemote: { label: 'Location / Remote', hint: 'Known city or remote' },
+  applyChannel: { label: 'Apply Channel', hint: 'Has DM, form, email, or ATS' },
+  structuredDetails: { label: 'Structured Details', hint: 'Salary, exp, edu, or stack' },
+  preferredTag: { label: 'Preferred Tag', hint: 'Matches preferred tag list' },
+  nonDevRolePenalty: { label: 'Non-Dev Penalty', hint: 'Negative points if non-dev' },
+};
+
+const CV_WEIGHT_META: Record<
+  keyof ScoringConfig['cvWeights'],
+  { label: string; hint: string }
+> = {
+  remoteBonus: { label: 'Remote Friendly', hint: 'No relocation needed' },
+  homeOrEastJavaBonus: { label: 'Home / Preferred City', hint: 'Local area match' },
+  domesticIndonesiaBonus: { label: 'Domestic City', hint: 'Requires relocation' },
+  coreSkillPerHit: { label: 'Core Skill (per hit)', hint: 'Each matched core skill' },
+  coreSkillCap: { label: 'Core Skill Cap', hint: 'Max total core skill pts' },
+  secondarySkillPerHit: { label: 'Secondary Skill (per hit)', hint: 'Each secondary skill' },
+  secondarySkillCap: { label: 'Secondary Skill Cap', hint: 'Max secondary skill pts' },
+  roleAffinityFullStackBackend: { label: 'High-Affinity Role', hint: 'Full-stack / BE / .NET / SWE' },
+  roleAffinityOtherDev: { label: 'Other Dev / Eng Role', hint: 'Adjacent tech role' },
+  experienceFitBonus: { label: 'Experience Match', hint: 'Meets years requirement' },
+  gpaClearBonus: { label: 'GPA Clears Floor', hint: 'GPA >= posted minimum' },
+  englishRemoteBonus: { label: 'English Remote Bonus', hint: 'Global remote + English' },
+};
 
 const ANGLE_KEYS: Array<{ key: 'ai' | 'mobile' | 'backend' | 'enterprise' | 'web'; label: string }> = [
   { key: 'ai', label: 'AI / Automation' },
@@ -74,7 +109,12 @@ function extractErrors(err: unknown): string[] {
   return [(err as Error)?.message || 'Save failed.'];
 }
 
-export function SettingsView({ onNotify, onRescore, onProfileUpdated }: SettingsViewProps) {
+export function SettingsView({
+  onNotify,
+  onRescore,
+  onProfileUpdated,
+  onDirtyChange,
+}: SettingsViewProps) {
   const [section, setSection] = useState<SettingsSection>('scraper');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -82,6 +122,8 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
 
   // Editable states
   const [sources, setSources] = useState<SourcesFileConfig | null>(null);
+  const [sourceRowIds, setSourceRowIds] = useState<number[]>([]);
+  const nextSourceRowId = useState(() => ({ current: 1 }))[0];
   const [accounts, setAccounts] = useState<AccountsSettingsConfig | null>(null);
   const [dmProfile, setDmProfile] = useState<DmProfileConfig | null>(null);
   const [profile, setProfile] = useState<ProfileConfig | null>(null);
@@ -90,8 +132,10 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
   const [envApiKeyInput, setEnvApiKeyInput] = useState('');
   const [envClearApiKey, setEnvClearApiKey] = useState(false);
 
-  // Advanced JSON editors for scoring regex rules
+  // Skills live tester + rules editor mode
+  const [skillSampleText, setSkillSampleText] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [rulesMode, setRulesMode] = useState<'visual' | 'json'>('visual');
   const [rolesJson, setRolesJson] = useState('');
   const [exclusionsJson, setExclusionsJson] = useState('');
   const [intentJson, setIntentJson] = useState('');
@@ -105,6 +149,7 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
     scoring: false,
     llm: false,
   });
+  const anyDirty = Object.values(dirty).some(Boolean);
   const [saving, setSaving] = useState<Record<SettingsSection, boolean>>({
     scraper: false,
     accounts: false,
@@ -149,6 +194,7 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
       const payload = await fetchSettings();
       setData(payload);
       setSources(payload.sources);
+      setSourceRowIds(payload.sources.sources.map(() => nextSourceRowId.current++));
       setAccounts(payload.accounts);
       setDmProfile({
         ...payload.dmProfile,
@@ -182,14 +228,37 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
     void loadAll();
   }, [loadAll]);
 
+  useEffect(() => {
+    onDirtyChange?.(anyDirty);
+  }, [anyDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  useEffect(() => {
+    if (!anyDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [anyDirty]);
+
   const markDirty = (sec: SettingsSection) => {
     setDirty((prev) => ({ ...prev, [sec]: true }));
   };
+
+  const previewSeqRef = useState(() => ({ current: 0 }))[0];
 
   const runPreview = useCallback(
     async (opts?: { useLlm?: boolean }) => {
       if (!dmProfile) return;
       const useLlm = Boolean(opts?.useLlm);
+      const seq = ++previewSeqRef.current;
       if (useLlm) setPreviewLlmLoading(true);
       else setPreviewLoading(true);
       setPreviewErrors([]);
@@ -201,24 +270,32 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
           kind: previewKind,
           useLlm,
         });
+        if (seq !== previewSeqRef.current) return;
         setPreviewResult(res);
         if (useLlm && res.llmError) {
           onNotify(`LLM fallback: ${res.llmError}`);
         }
       } catch (err) {
+        if (seq !== previewSeqRef.current) return;
         setPreviewErrors(extractErrors(err));
       } finally {
-        setPreviewLoading(false);
-        setPreviewLlmLoading(false);
+        if (seq === previewSeqRef.current) {
+          setPreviewLoading(false);
+          setPreviewLlmLoading(false);
+        }
       }
     },
-    [dmProfile, previewLeadId, previewLang, previewKind, onNotify]
+    [dmProfile, previewLeadId, previewLang, previewKind, onNotify, previewSeqRef]
   );
 
-  // Instant deterministic preview when DM tab is open and user edits (debounced)
+  // Instant deterministic preview when DM tab is open and user edits (debounced, skips invalid partial edits)
   useEffect(() => {
     if (section !== 'dm' || !dmProfile) return;
     const t = setTimeout(() => {
+      if (!dmProfile.fullName.trim()) {
+        setPreviewErrors(['Enter a Full Name to update preview.']);
+        return;
+      }
       void runPreview({ useLlm: false });
     }, 350);
     return () => clearTimeout(t);
@@ -275,36 +352,36 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
 
   const handleSaveProfileAndScoring = async () => {
     if (!profile || !scoring) return;
-    const parseErrs: string[] = [];
     let mergedScoring: ScoringConfig = scoring;
-    try {
-      const roles = JSON.parse(rolesJson) as ScoringConfig['roles'];
-      const negativeHardExclusions = JSON.parse(exclusionsJson) as ScoringConfig['negativeHardExclusions'];
-      const hiringIntentPatterns = JSON.parse(intentJson) as ScoringConfig['hiringIntentPatterns'];
-      const applyChannelPatterns = JSON.parse(applyChannelsJson) as ScoringConfig['applyChannelPatterns'];
-      mergedScoring = {
-        ...scoring,
-        roles,
-        negativeHardExclusions,
-        hiringIntentPatterns,
-        applyChannelPatterns,
-      };
-    } catch (err) {
-      parseErrs.push(`Advanced JSON syntax error: ${(err as Error).message}`);
-    }
-    if (parseErrs.length > 0) {
-      setErrors((e) => ({ ...e, scoring: parseErrs }));
-      return;
+    if (rulesMode === 'json') {
+      try {
+        const roles = JSON.parse(rolesJson) as ScoringConfig['roles'];
+        const negativeHardExclusions = JSON.parse(exclusionsJson) as ScoringConfig['negativeHardExclusions'];
+        const hiringIntentPatterns = JSON.parse(intentJson) as ScoringConfig['hiringIntentPatterns'];
+        const applyChannelPatterns = JSON.parse(applyChannelsJson) as ScoringConfig['applyChannelPatterns'];
+        mergedScoring = {
+          ...scoring,
+          roles,
+          negativeHardExclusions,
+          hiringIntentPatterns,
+          applyChannelPatterns,
+        };
+      } catch (err) {
+        setErrors((e) => ({
+          ...e,
+          scoring: [`Advanced JSON syntax error: ${(err as Error).message}`],
+        }));
+        return;
+      }
     }
 
     setSaving((s) => ({ ...s, scoring: true }));
     setErrors((e) => ({ ...e, scoring: [] }));
     try {
-      const pRes = await saveProfileSettings(profile);
-      const sRes = await saveScoringSettings(mergedScoring);
-      setProfile(pRes.profile);
-      setScoring(sRes.scoring);
-      syncScoringAdvancedJson(sRes.scoring);
+      const res = await saveProfileAndScoringSettings({ profile, scoring: mergedScoring });
+      setProfile(res.profile);
+      setScoring(res.scoring);
+      syncScoringAdvancedJson(res.scoring);
       setDirty((d) => ({ ...d, scoring: false }));
       setRescoreNeeded(true);
       onProfileUpdated();
@@ -394,6 +471,7 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
   const addSource = () => {
     if (!sources) return;
     const nextIdx = sources.sources.length + 1;
+    setSourceRowIds((prev) => [...prev, nextSourceRowId.current++]);
     setSources({
       ...sources,
       sources: [
@@ -407,6 +485,16 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
           enabled: true,
         },
       ],
+    });
+    markDirty('scraper');
+  };
+
+  const removeSource = (idx: number) => {
+    if (!sources) return;
+    setSourceRowIds((prev) => prev.filter((_, i) => i !== idx));
+    setSources({
+      ...sources,
+      sources: sources.sources.filter((_, i) => i !== idx),
     });
     markDirty('scraper');
   };
@@ -470,7 +558,12 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
           </span>
           <button
             type="button"
-            onClick={() => void loadAll()}
+            onClick={() => {
+              if (anyDirty && !window.confirm('Discard unsaved settings changes and reload from disk?')) {
+                return;
+              }
+              void loadAll();
+            }}
             title="Reload settings from disk"
             className="p-1 rounded text-slate-400 hover:text-slate-100 hover:bg-slate-800 cursor-pointer"
           >
@@ -745,70 +838,83 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                 <div className="space-y-2">
                   {sources.sources.map((src, idx) => (
                     <div
-                      key={idx}
-                      className="rounded border border-slate-800 bg-slate-950 p-2.5 grid grid-cols-[auto_150px_90px_1fr_1fr_auto_auto] gap-2 items-center text-xs"
+                      key={sourceRowIds[idx] ?? `src-${idx}`}
+                      className="rounded border border-slate-800 bg-slate-950 p-2.5 space-y-2 text-xs"
                     >
-                      <input
-                        type="checkbox"
-                        checked={src.enabled}
-                        onChange={(e) => updateSource(idx, { enabled: e.target.checked })}
-                        className="accent-sky-500 cursor-pointer"
-                        title="Enabled"
-                      />
-                      <input
-                        type="text"
-                        value={src.id}
-                        onChange={(e) => updateSource(idx, { id: e.target.value })}
-                        placeholder="source-id"
-                        className={`${INPUT_CLS} font-mono text-[11px]`}
-                      />
-                      <select
-                        value={src.type}
-                        onChange={(e) =>
-                          updateSource(idx, { type: e.target.value === 'tag' ? 'tag' : 'search' })
-                        }
-                        className={INPUT_CLS}
-                      >
-                        <option value="search">search</option>
-                        <option value="tag">tag</option>
-                      </select>
-                      <input
-                        type="text"
-                        value={src.label}
-                        onChange={(e) => updateSource(idx, { label: e.target.value })}
-                        placeholder="Display label"
-                        className={INPUT_CLS}
-                      />
-                      <input
-                        type="text"
-                        value={src.query}
-                        onChange={(e) => updateSource(idx, { query: e.target.value })}
-                        placeholder="Search query or tag"
-                        className={INPUT_CLS}
-                      />
-                      <label className="flex items-center gap-1 text-[10px] text-slate-400 whitespace-nowrap cursor-pointer">
+                      <div className="grid grid-cols-[auto_150px_90px_1fr_1fr_auto_auto] gap-2 items-center">
                         <input
                           type="checkbox"
-                          checked={Boolean(src.useAfterDate)}
-                          onChange={(e) => updateSource(idx, { useAfterDate: e.target.checked })}
-                          className="accent-emerald-500"
+                          checked={src.enabled}
+                          onChange={(e) => updateSource(idx, { enabled: e.target.checked })}
+                          className="accent-sky-500 cursor-pointer"
+                          title="Enabled"
                         />
-                        after:
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSources({
-                            ...sources,
-                            sources: sources.sources.filter((_, i) => i !== idx),
-                          });
-                          markDirty('scraper');
-                        }}
-                        className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
-                        title="Remove source"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                        <input
+                          type="text"
+                          value={src.id}
+                          onChange={(e) => updateSource(idx, { id: e.target.value })}
+                          placeholder="source-id"
+                          className={`${INPUT_CLS} font-mono text-[11px]`}
+                        />
+                        <select
+                          value={src.type}
+                          onChange={(e) =>
+                            updateSource(idx, { type: e.target.value === 'tag' ? 'tag' : 'search' })
+                          }
+                          className={INPUT_CLS}
+                        >
+                          <option value="search">search</option>
+                          <option value="tag">tag</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={src.label}
+                          onChange={(e) => updateSource(idx, { label: e.target.value })}
+                          placeholder="Display label"
+                          className={INPUT_CLS}
+                        />
+                        <input
+                          type="text"
+                          value={src.query}
+                          onChange={(e) => updateSource(idx, { query: e.target.value })}
+                          placeholder="Search query or tag"
+                          className={INPUT_CLS}
+                        />
+                        <label
+                          title="Include Threads after:YYYY-MM-DD operator for incremental search"
+                          className="flex items-center gap-1 text-[10px] text-slate-400 whitespace-nowrap cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(src.useAfterDate)}
+                            onChange={(e) => updateSource(idx, { useAfterDate: e.target.checked })}
+                            className="accent-emerald-500"
+                          />
+                          after:
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => removeSource(idx)}
+                          className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                          title="Remove source"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      {src.type === 'tag' && (
+                        <div className="pl-6 flex items-center gap-2">
+                          <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                            Threads tag_id (optional):
+                          </span>
+                          <input
+                            type="text"
+                            value={src.tagId ?? ''}
+                            onChange={(e) => updateSource(idx, { tagId: e.target.value })}
+                            placeholder="Numeric tag_id from Threads URL (if any)"
+                            className={`${INPUT_CLS} max-w-xs font-mono text-[11px] py-1`}
+                          />
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -1492,6 +1598,7 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                           type="button"
                           disabled={previewLlmLoading}
                           onClick={() => void runPreview({ useLlm: true })}
+                          title="Uses currently saved LLM & Runtime settings (.env)"
                           className="flex items-center gap-1 px-2 py-1 rounded border border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20 disabled:opacity-50 cursor-pointer"
                         >
                           {previewLlmLoading ? (
@@ -1501,6 +1608,9 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                           )}
                           Test with LLM
                         </button>
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        LLM preview uses your saved provider in LLM &amp; Runtime.
                       </div>
 
                       {previewResult.llmText && (
@@ -1718,10 +1828,25 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
 
               {/* Skills Editors */}
               <div className="space-y-3">
+                <div className="rounded border border-slate-800 bg-slate-900/70 p-3 space-y-1.5">
+                  <Field
+                    label="Test Skill Matching (optional)"
+                    hint="Paste a sample job post to see matched skills highlight below"
+                  >
+                    <input
+                      type="text"
+                      value={skillSampleText}
+                      onChange={(e) => setSkillSampleText(e.target.value)}
+                      placeholder="e.g. Hiring Backend Dev: Node.js, TypeScript, PostgreSQL, Docker, AWS..."
+                      className={INPUT_CLS}
+                    />
+                  </Field>
+                </div>
                 <SkillRulesEditor
                   title="Core Skills"
-                  hint="Higher CV Fit weight per hit. One regex pattern per line."
+                  hint="Higher CV Fit weight per hit. Type plain keywords (e.g. typescript, node.js) — click Regex on a row for raw patterns."
                   rules={profile.skills.core}
+                  sampleText={skillSampleText}
                   onChange={(next) => {
                     setProfile({ ...profile, skills: { ...profile.skills, core: next } });
                     markDirty('scoring');
@@ -1729,8 +1854,9 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                 />
                 <SkillRulesEditor
                   title="Secondary Skills"
-                  hint="Moderate CV Fit bonus per hit."
+                  hint="Moderate CV Fit bonus per hit. Type plain keywords or toggle Regex for custom rules."
                   rules={profile.skills.secondary}
+                  sampleText={skillSampleText}
                   onChange={(next) => {
                     setProfile({ ...profile, skills: { ...profile.skills, secondary: next } });
                     markDirty('scoring');
@@ -1740,6 +1866,7 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                   title="Watchlist / Gap Skills"
                   hint="Tracked for visibility without boosting CV score."
                   rules={profile.skills.watchlistGaps}
+                  sampleText={skillSampleText}
                   onChange={(next) => {
                     setProfile({ ...profile, skills: { ...profile.skills, watchlistGaps: next } });
                     markDirty('scoring');
@@ -1753,9 +1880,11 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                   Scoring Thresholds
                 </div>
                 <div className="grid grid-cols-3 gap-3">
-                  <Field label="Min Pass Pin Score">
+                  <Field label="Min Pass Pin Score" hint="0–100, gates passed leads">
                     <NumberInput
                       value={scoring.thresholds.minPassPinScore}
+                      min={0}
+                      max={100}
                       onChange={(v) => {
                         setScoring({
                           ...scoring,
@@ -1765,9 +1894,11 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                       }}
                     />
                   </Field>
-                  <Field label="High Priority Pin Score">
+                  <Field label="High Priority Pin Score" hint=">= Min Pass Pin">
                     <NumberInput
                       value={scoring.thresholds.highPriorityPinScore}
+                      min={0}
+                      max={100}
                       onChange={(v) => {
                         setScoring({
                           ...scoring,
@@ -1777,9 +1908,14 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                       }}
                     />
                   </Field>
-                  <Field label="Min Pass CV Score">
+                  <Field
+                    label="Min Pass CV Score"
+                    hint="Reference only — slider filters CV"
+                  >
                     <NumberInput
                       value={scoring.thresholds.minPassCvScore}
+                      min={0}
+                      max={100}
                       onChange={(v) => {
                         setScoring({
                           ...scoring,
@@ -1797,9 +1933,15 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                 <div className="grid grid-cols-4 gap-3">
                   {(Object.keys(scoring.pinWeights) as Array<keyof ScoringConfig['pinWeights']>).map(
                     (k) => (
-                      <Field key={k} label={k}>
+                      <Field
+                        key={k}
+                        label={PIN_WEIGHT_META[k]?.label ?? k}
+                        hint={PIN_WEIGHT_META[k]?.hint}
+                      >
                         <NumberInput
                           value={scoring.pinWeights[k]}
+                          min={-100}
+                          max={100}
                           onChange={(v) => {
                             setScoring({
                               ...scoring,
@@ -1819,9 +1961,15 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                 <div className="grid grid-cols-4 gap-3">
                   {(Object.keys(scoring.cvWeights) as Array<keyof ScoringConfig['cvWeights']>).map(
                     (k) => (
-                      <Field key={k} label={k}>
+                      <Field
+                        key={k}
+                        label={CV_WEIGHT_META[k]?.label ?? k}
+                        hint={CV_WEIGHT_META[k]?.hint}
+                      >
                         <NumberInput
                           value={scoring.cvWeights[k]}
+                          min={-100}
+                          max={100}
                           onChange={(v) => {
                             setScoring({
                               ...scoring,
@@ -1836,9 +1984,13 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                 </div>
 
                 <div className="pt-2 border-t border-slate-800">
-                  <Field label="Preferred Tags">
+                  <Field
+                    label="Preferred Tags"
+                    hint="Auto-lowercased to match Threads tags reliably"
+                  >
                     <TagListEditor
                       values={scoring.preferredTags}
+                      normalize={(v) => v.toLowerCase()}
                       onChange={(next) => {
                         setScoring({ ...scoring, preferredTags: next });
                         markDirty('scoring');
@@ -1849,26 +2001,138 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                 </div>
               </div>
 
-              {/* Collapsible Advanced JSON Rules */}
+              {/* Collapsible Scoring Rules (Visual + optional JSON) */}
               <div className="rounded border border-slate-800 bg-slate-900/70 overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setAdvancedOpen((o) => !o)}
-                  className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-semibold text-slate-200 hover:bg-slate-800/60 cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5">
+                <div className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-800/40">
+                  <button
+                    type="button"
+                    onClick={() => setAdvancedOpen((o) => !o)}
+                    className="flex-1 flex items-center gap-1.5 text-left text-xs font-semibold text-slate-200 cursor-pointer"
+                  >
                     {advancedOpen ? (
                       <ChevronDown className="w-4 h-4 text-sky-400" />
                     ) : (
                       <ChevronRight className="w-4 h-4 text-slate-400" />
                     )}
-                    Advanced Regex Rules (JSON)
-                  </span>
-                  <span className="text-[10px] font-normal text-slate-500">
-                    roles, negativeHardExclusions, hiringIntentPatterns, applyChannelPatterns
-                  </span>
-                </button>
-                {advancedOpen && (
+                    Matching Rules (Roles, Exclusions, Intent &amp; Apply Channels)
+                  </button>
+                  {advancedOpen && (
+                    <div className="flex items-center rounded border border-slate-700 bg-slate-950 p-0.5 text-[10px] shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (rulesMode === 'json') {
+                            try {
+                              const parsedRoles = JSON.parse(rolesJson) as ScoringConfig['roles'];
+                              const parsedExcl = JSON.parse(exclusionsJson) as ScoringConfig['negativeHardExclusions'];
+                              const parsedIntent = JSON.parse(intentJson) as ScoringConfig['hiringIntentPatterns'];
+                              const parsedApply = JSON.parse(applyChannelsJson) as ScoringConfig['applyChannelPatterns'];
+                              setScoring({
+                                ...scoring,
+                                roles: parsedRoles,
+                                negativeHardExclusions: parsedExcl,
+                                hiringIntentPatterns: parsedIntent,
+                                applyChannelPatterns: parsedApply,
+                              });
+                              setErrors((e) => ({ ...e, scoring: [] }));
+                            } catch (err) {
+                              setErrors((e) => ({
+                                ...e,
+                                scoring: [`Cannot switch to Visual — fix JSON first: ${(err as Error).message}`],
+                              }));
+                              return;
+                            }
+                          }
+                          setRulesMode('visual');
+                        }}
+                        className={`px-2 py-0.5 rounded cursor-pointer ${
+                          rulesMode === 'visual' ? 'bg-sky-600 text-white' : 'text-slate-400'
+                        }`}
+                      >
+                        Visual
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (rulesMode === 'visual') {
+                            syncScoringAdvancedJson(scoring);
+                          }
+                          setRulesMode('json');
+                        }}
+                        className={`px-2 py-0.5 rounded cursor-pointer ${
+                          rulesMode === 'json' ? 'bg-sky-600 text-white' : 'text-slate-400'
+                        }`}
+                      >
+                        JSON
+                      </button>
+                    </div>
+                  )}
+                </div>
+                {advancedOpen && rulesMode === 'visual' && (
+                  <div className="p-4 border-t border-slate-800 space-y-5">
+                    <Field
+                      label="Hiring Intent Keywords / Patterns"
+                      hint="Post must match at least one to pass"
+                    >
+                      <PatternListEditor
+                        patterns={scoring.hiringIntentPatterns}
+                        placeholder="Add hiring phrase (e.g. we are hiring, loker it) & Enter..."
+                        onChange={(next) => {
+                          setScoring({ ...scoring, hiringIntentPatterns: next });
+                          markDirty('scoring');
+                        }}
+                      />
+                    </Field>
+
+                    <div className="space-y-2 border-t border-slate-800 pt-4">
+                      <div className="text-[11px] font-semibold text-slate-200">
+                        Apply Channel Patterns
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        {(['dm', 'form', 'email', 'ats'] as const).map((ch) => (
+                          <Field key={ch} label={ch.toUpperCase()}>
+                            <PatternListEditor
+                              patterns={scoring.applyChannelPatterns[ch]}
+                              compact
+                              placeholder={`Add ${ch} keyword or domain...`}
+                              onChange={(next) => {
+                                setScoring({
+                                  ...scoring,
+                                  applyChannelPatterns: {
+                                    ...scoring.applyChannelPatterns,
+                                    [ch]: next,
+                                  },
+                                });
+                                markDirty('scoring');
+                              }}
+                            />
+                          </Field>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="border-t border-slate-800 pt-4">
+                      <RoleRulesEditor
+                        roles={scoring.roles}
+                        onChange={(next) => {
+                          setScoring({ ...scoring, roles: next });
+                          markDirty('scoring');
+                        }}
+                      />
+                    </div>
+
+                    <div className="border-t border-slate-800 pt-4">
+                      <ExclusionRulesEditor
+                        rules={scoring.negativeHardExclusions}
+                        onChange={(next) => {
+                          setScoring({ ...scoring, negativeHardExclusions: next });
+                          markDirty('scoring');
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+                {advancedOpen && rulesMode === 'json' && (
                   <div className="p-4 border-t border-slate-800 space-y-3">
                     <Field label="roles[]">
                       <textarea
@@ -1947,23 +2211,38 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
               <ErrorBox errors={errors.llm} />
 
               <div className="rounded border border-slate-800 bg-slate-900/70 p-4 space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  <Field label="Draft & Classify LLM Provider">
-                    <select
-                      value={envView.llmProvider}
-                      onChange={(e) => {
-                        setEnvView({
-                          ...envView,
-                          llmProvider: e.target.value === 'http' ? 'http' : 'opencode',
-                        });
-                        markDirty('llm');
-                      }}
-                      className={INPUT_CLS}
-                    >
-                      <option value="opencode">opencode (local CLI auth)</option>
-                      <option value="http">http (OpenAI-compatible endpoint)</option>
-                    </select>
-                  </Field>
+                <Field label="Active Provider for Drafts & Classify LLM">
+                  <select
+                    value={envView.llmProvider}
+                    onChange={(e) => {
+                      setEnvView({
+                        ...envView,
+                        llmProvider: e.target.value === 'http' ? 'http' : 'opencode',
+                      });
+                      markDirty('llm');
+                    }}
+                    className={INPUT_CLS}
+                  >
+                    <option value="opencode">opencode (local CLI auth)</option>
+                    <option value="http">http (OpenAI-compatible endpoint)</option>
+                  </select>
+                </Field>
+
+                <div
+                  className={`rounded border p-3 space-y-2 transition-opacity ${
+                    envView.llmProvider === 'opencode'
+                      ? 'border-sky-500/40 bg-sky-500/5'
+                      : 'border-slate-800 bg-slate-950/40 opacity-60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-slate-200">OpenCode CLI Settings</span>
+                    {envView.llmProvider === 'opencode' && (
+                      <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px]">
+                        Active
+                      </span>
+                    )}
+                  </div>
                   <Field label="OpenCode Model" hint="LLM_PROVIDER=opencode">
                     <input
                       type="text"
@@ -1977,72 +2256,92 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                   </Field>
                 </div>
 
-                <div className="border-t border-slate-800 pt-3 grid grid-cols-2 gap-3">
-                  <Field label="HTTP API URL" hint="OpenAI-compatible /chat/completions">
-                    <input
-                      type="url"
-                      value={envView.llmApiUrl}
-                      onChange={(e) => {
-                        setEnvView({ ...envView, llmApiUrl: e.target.value });
-                        markDirty('llm');
-                      }}
-                      className={`${INPUT_CLS} font-mono text-[11px]`}
-                    />
-                  </Field>
-                  <Field label="HTTP Model">
-                    <input
-                      type="text"
-                      value={envView.llmModel}
-                      onChange={(e) => {
-                        setEnvView({ ...envView, llmModel: e.target.value });
-                        markDirty('llm');
-                      }}
-                      className={`${INPUT_CLS} font-mono text-[11px]`}
-                    />
-                  </Field>
-                </div>
-
-                <div className="grid grid-cols-[1fr_auto] gap-3 items-end">
-                  <Field
-                    label="HTTP API Key (write-only)"
-                    hint={envView.hasApiKey ? 'Key is currently set (masked)' : 'No key set'}
-                  >
-                    <input
-                      type="password"
-                      value={envApiKeyInput}
-                      disabled={envClearApiKey}
-                      onChange={(e) => {
-                        setEnvApiKeyInput(e.target.value);
-                        markDirty('llm');
-                      }}
-                      placeholder={
-                        envClearApiKey
-                          ? 'Will be cleared on save'
-                          : envView.hasApiKey
-                          ? '•••••••• (leave blank to keep existing key)'
-                          : 'Enter API key...'
-                      }
-                      className={INPUT_CLS}
-                    />
-                  </Field>
-                  {envView.hasApiKey && (
-                    <label className="flex items-center gap-1.5 pb-1.5 text-[11px] text-rose-300 cursor-pointer">
+                <div
+                  className={`rounded border p-3 space-y-3 transition-opacity ${
+                    envView.llmProvider === 'http' || envView.llmEnabled
+                      ? 'border-sky-500/40 bg-sky-500/5'
+                      : 'border-slate-800 bg-slate-950/40 opacity-60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-semibold text-slate-200">HTTP Endpoint Settings</span>
+                    {envView.llmProvider === 'http' ? (
+                      <span className="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[10px]">
+                        Active (drafts &amp; classify)
+                      </span>
+                    ) : envView.llmEnabled ? (
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">
+                        Used for scrape enrichment
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="HTTP API URL" hint="OpenAI-compatible /chat/completions">
                       <input
-                        type="checkbox"
-                        checked={envClearApiKey}
+                        type="url"
+                        value={envView.llmApiUrl}
                         onChange={(e) => {
-                          setEnvClearApiKey(e.target.checked);
-                          if (e.target.checked) setEnvApiKeyInput('');
+                          setEnvView({ ...envView, llmApiUrl: e.target.value });
                           markDirty('llm');
                         }}
-                        className="accent-rose-500"
+                        className={`${INPUT_CLS} font-mono text-[11px]`}
                       />
-                      Clear key
-                    </label>
-                  )}
+                    </Field>
+                    <Field label="HTTP Model">
+                      <input
+                        type="text"
+                        value={envView.llmModel}
+                        onChange={(e) => {
+                          setEnvView({ ...envView, llmModel: e.target.value });
+                          markDirty('llm');
+                        }}
+                        className={`${INPUT_CLS} font-mono text-[11px]`}
+                      />
+                    </Field>
+                  </div>
+
+                  <div className="grid grid-cols-[1fr_auto] gap-3 items-end">
+                    <Field
+                      label="HTTP API Key (write-only)"
+                      hint={envView.hasApiKey ? 'Key is currently set (masked)' : 'No key set'}
+                    >
+                      <input
+                        type="password"
+                        value={envApiKeyInput}
+                        disabled={envClearApiKey}
+                        onChange={(e) => {
+                          setEnvApiKeyInput(e.target.value);
+                          markDirty('llm');
+                        }}
+                        placeholder={
+                          envClearApiKey
+                            ? 'Will be cleared on save'
+                            : envView.hasApiKey
+                            ? '•••••••• (leave blank to keep existing key)'
+                            : 'Enter API key...'
+                        }
+                        className={INPUT_CLS}
+                      />
+                    </Field>
+                    {envView.hasApiKey && (
+                      <label className="flex items-center gap-1.5 pb-1.5 text-[11px] text-rose-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={envClearApiKey}
+                          onChange={(e) => {
+                            setEnvClearApiKey(e.target.checked);
+                            if (e.target.checked) setEnvApiKeyInput('');
+                            markDirty('llm');
+                          }}
+                          className="accent-rose-500"
+                        />
+                        Clear key
+                      </label>
+                    )}
+                  </div>
                 </div>
 
-                <div className="border-t border-slate-800 pt-3 flex items-center gap-6 text-xs">
+                <div className="border-t border-slate-800 pt-3 flex flex-wrap items-center gap-6 text-xs">
                   <label className="flex items-center gap-2 text-slate-300 cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -2053,7 +2352,7 @@ export function SettingsView({ onNotify, onRescore, onProfileUpdated }: Settings
                       }}
                       className="accent-sky-500"
                     />
-                    Enable scrape-time HTTP LLM enrichment (LLM_ENABLED)
+                    Scrape-time HTTP enrichment only (LLM_ENABLED)
                   </label>
                   <label className="flex items-center gap-2 text-slate-300 cursor-pointer select-none">
                     <input
