@@ -1009,7 +1009,7 @@ export default function App() {
                       <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">O</kbd> Thread
                     </span>
                     <span>
-                      <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">↵</kbd> Detail
+                      <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">↵</kbd> Apply
                     </span>
                     <span>
                       <kbd className="px-1 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 font-mono">Z</kbd> Undo
@@ -1052,7 +1052,7 @@ export default function App() {
                       advanceInFeed: true,
                     })
                   }
-                  onOpenDetail={handleSelectLead}
+                  onOpenApply={handleSelectLead}
                   onOpenThread={handleMarkOpened}
                   onUndo={() => void handleUndoFeedAction()}
                   onCloseDrawer={() => setSelectedLead(null)}
@@ -1065,6 +1065,7 @@ export default function App() {
         {activeView !== 'settings' && (
           <LeadDrawer
             lead={selectedLead}
+            mode={activeView !== 'tracker' && browseMode === 'feed' ? 'apply' : 'detail'}
             browserBusyReason={browserBusyReason}
             onClose={() => setSelectedLead(null)}
             onUpdate={(id, status, notes) =>

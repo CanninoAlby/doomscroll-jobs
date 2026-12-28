@@ -13,8 +13,8 @@ import {
   Info,
   Link2,
   Mail,
-  PanelRightOpen,
   Pin,
+  Send,
   Undo2,
   X,
   ZoomIn,
@@ -34,7 +34,7 @@ interface LeadFeedProps {
   onActiveChange: (id: number | null) => void;
   onPinToggle: (lead: LeadRecord) => void;
   onDismiss: (lead: LeadRecord) => void;
-  onOpenDetail: (lead: LeadRecord) => void;
+  onOpenApply: (lead: LeadRecord) => void;
   onOpenThread: (lead: LeadRecord) => void;
   onUndo: () => void;
   onCloseDrawer?: () => void;
@@ -81,7 +81,7 @@ export function LeadFeed({
   onActiveChange,
   onPinToggle,
   onDismiss,
-  onOpenDetail,
+  onOpenApply,
   onOpenThread,
   onUndo,
   onCloseDrawer,
@@ -220,7 +220,7 @@ export function LeadFeed({
           return;
         }
         e.preventDefault();
-        onOpenDetail(lead);
+        onOpenApply(lead);
       } else if (key === 'z' || key === 'Z') {
         if (canUndo) {
           e.preventDefault();
@@ -489,7 +489,7 @@ export function LeadFeed({
                 </div>
                 <div
                   className={`px-2 py-1 rounded border text-center min-w-[46px] ${scoreTone(lead.cvScore)}`}
-                  title={lead.roles.length >= 2 ? 'Multi-role upper bound — open Detail for per-role CV fit' : 'CV Fit score'}
+                  title={lead.roles.length >= 2 ? 'Multi-role upper bound — open Apply for per-role CV fit' : 'CV Fit score'}
                 >
                   <div className="text-[9px] uppercase tracking-wider opacity-80 leading-none">CV</div>
                   <div className="text-sm font-bold tabular-nums leading-tight mt-0.5">{lead.cvScore}</div>
@@ -716,16 +716,16 @@ export function LeadFeed({
 
             <button
               type="button"
-              onClick={() => onOpenDetail(lead)}
-              title="Open full detail drawer (Enter)"
+              onClick={() => onOpenApply(lead)}
+              title="Open Easy Apply panel (Enter)"
               className={`w-full py-2.5 rounded-lg border flex flex-col items-center gap-1 cursor-pointer transition-colors ${
                 drawerOpen
-                  ? 'border-violet-500/60 bg-violet-500/20 text-violet-200'
-                  : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-violet-500/40 hover:text-violet-200 hover:bg-slate-800'
+                  ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-200'
+                  : 'border-slate-800 bg-slate-900 text-slate-300 hover:border-emerald-500/40 hover:text-emerald-200 hover:bg-slate-800'
               }`}
             >
-              <PanelRightOpen className="w-4 h-4" />
-              <span className="text-[10px] font-medium">Detail</span>
+              <Send className="w-4 h-4" />
+              <span className="text-[10px] font-medium">Apply</span>
               <kbd className="text-[9px] text-slate-500 font-mono">↵</kbd>
             </button>
 
