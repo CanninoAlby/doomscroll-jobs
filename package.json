@@ -1,9 +1,9 @@
 {
-  "name": "thread-scrapper",
+  "name": "doomscroll-jobs",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "DoomScroll Jobs — doom-scroll your way into getting a job. Local web app that turns hiring posts into a swipeable feed with dual scoring, batch dismiss, and Easy Apply drafts (built on Threads today).",
+  "description": "DoomScroll Jobs — doom-scroll your way into a job. Local web app that turns hiring posts into a swipeable feed with dual scoring, batch dismiss, and Easy Apply drafts (built on Threads today).",
   "scripts": {
     "build:server": "tsc -p tsconfig.json",
     "build:dashboard": "npm --prefix dashboard run build",

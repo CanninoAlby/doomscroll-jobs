@@ -1,6 +1,6 @@
 # DoomScroll Jobs
 
-**Doom-scroll your way into getting a job.**
+**Doom-scroll your way into a job.**
 
 DoomScroll Jobs turns the habit you already have — flicking through a vertical social feed — into a fast, low-friction job search loop. Instead of juggling dozens of tabs and boring job boards, pull hiring posts into a local swipeable **Feed**, kill low-fit noise in seconds, and jump straight into pre-drafted DM or email applications.
 
