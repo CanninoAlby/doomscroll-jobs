@@ -223,7 +223,7 @@ async function main(): Promise<void> {
       return;
     }
     default: {
-      console.log(`Thread Scrapper CLI
+      console.log(`DoomScroll Jobs CLI
 Commands:
   login                               Open Chromium to log into Threads manually (saves persistent profile)
   probe                               Verify live DOM selectors on first enabled source & dump report

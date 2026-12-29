@@ -15,7 +15,6 @@ import {
   Settings,
   Sparkles,
   Table2,
-  Terminal,
   Users,
   X,
 } from 'lucide-react';
@@ -618,8 +617,8 @@ export default function App() {
       <header className="h-12 shrink-0 border-b border-slate-800 bg-slate-900 px-4 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            <Terminal className="w-4 h-4 text-sky-400" />
-            <span className="font-semibold text-sm tracking-tight">Thread Scrapper</span>
+            <GalleryVerticalEnd className="w-4 h-4 text-sky-400" />
+            <span className="font-semibold text-sm tracking-tight">DoomScroll Jobs</span>
           </div>
           <div className="flex items-center rounded border border-slate-700 bg-slate-950 p-0.5 text-xs">
             <button
