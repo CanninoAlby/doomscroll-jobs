@@ -151,7 +151,7 @@ const INITIAL_SNAPSHOT: ScrapeSnapshot = {
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>(loadActiveView);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
-    () => Boolean(loadUiState().sidebarCollapsed)
+    () => loadUiState().sidebarCollapsed ?? true
   );
   const [browseMode, setBrowseMode] = useState<BrowseMode>(
     () => (loadUiState().browseMode === 'table' ? 'table' : 'feed')
