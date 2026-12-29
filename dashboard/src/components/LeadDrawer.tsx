@@ -37,6 +37,7 @@ import {
 } from '../api.ts';
 import type { DmLanguage, DmWarning, LeadRecord, LeadStatus, PerRoleCvFitItem } from '../types.ts';
 import { parseThreadChrome } from '../utils/threadChrome.ts';
+import { LinkedText } from './LinkedText.tsx';
 import { ThreadMetaBadges } from './ThreadMetaBadges.tsx';
 
 interface LeadDrawerProps {
@@ -1096,7 +1097,7 @@ export function LeadDrawer({
                 <ThreadMetaBadges parsed={rootParsed} />
               </div>
               <div className="rounded border border-slate-800 bg-slate-950 p-3 whitespace-pre-wrap leading-relaxed text-slate-200">
-                {rootParsed.cleanText}
+                <LinkedText text={rootParsed.cleanText} knownLinks={lead.links} />
               </div>
               {parsedReplies.map((replyParsed, idx) => (
                 <div
@@ -1112,7 +1113,7 @@ export function LeadDrawer({
                     </span>
                     <ThreadMetaBadges parsed={replyParsed} />
                   </div>
-                  {replyParsed.cleanText}
+                  <LinkedText text={replyParsed.cleanText} knownLinks={lead.links} />
                 </div>
               ))}
             </div>

@@ -99,10 +99,24 @@ export async function extractFeedCards(page: Page): Promise<FeedCardRaw[]> {
 
       const links = Array.from(card.querySelectorAll('a[href^="http"]'))
         .map((a) => a.getAttribute('href') ?? '')
+        .map((href) => {
+          if (!href) return '';
+          // Unwrap Threads/Instagram link shim (`l.threads.com/?u=...` or `l.instagram.com/?u=...`) BEFORE filtering
+          try {
+            const u = new URL(href);
+            if ((u.hostname.includes('l.threads.') || u.hostname.includes('l.instagram.')) && u.searchParams.has('u')) {
+              return u.searchParams.get('u') ?? href;
+            }
+          } catch {
+            // keep original
+          }
+          return href;
+        })
         .filter((href) => {
           if (!href) return false;
           try {
             const u = new URL(href);
+            if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
             const host = u.hostname.toLowerCase();
             if (
               host.includes('threads.com') ||
@@ -117,18 +131,6 @@ export async function extractFeedCards(page: Page): Promise<FeedCardRaw[]> {
           } catch {
             return false;
           }
-        })
-        .map((href) => {
-          // Unwrap Threads/Instagram link shim (`l.threads.com/?u=...` or `l.instagram.com/?u=...`)
-          try {
-            const u = new URL(href);
-            if ((u.hostname.includes('l.threads.') || u.hostname.includes('l.instagram.')) && u.searchParams.has('u')) {
-              return u.searchParams.get('u') ?? href;
-            }
-          } catch {
-            // keep original
-          }
-          return href;
         });
 
       seen.add(canonical);

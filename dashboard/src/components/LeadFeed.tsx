@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { LeadRecord, LeadStatus } from '../types.ts';
 import { parseThreadChrome } from '../utils/threadChrome.ts';
+import { LinkedText } from './LinkedText.tsx';
 import { ThreadMetaBadges } from './ThreadMetaBadges.tsx';
 
 interface LeadFeedProps {
@@ -583,6 +584,27 @@ export function LeadFeed({
                 </div>
               )}
 
+              {lead.links.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                    <Link2 className="w-3 h-3" /> Links ({lead.links.length})
+                  </div>
+                  <div className="space-y-1">
+                    {lead.links.map((link) => (
+                      <a
+                        key={link}
+                        href={link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block truncate text-[11px] text-sky-400 hover:underline bg-slate-950 px-2.5 py-1.5 rounded border border-slate-800"
+                      >
+                        {link}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
@@ -595,7 +617,7 @@ export function LeadFeed({
                   <ThreadMetaBadges parsed={rootParsed} />
                 </div>
                 <div className="rounded border border-slate-800 bg-slate-950 p-3 whitespace-pre-wrap leading-relaxed text-[13px] text-slate-100">
-                  {rootParsed.cleanText}
+                  <LinkedText text={rootParsed.cleanText} knownLinks={lead.links} />
                 </div>
                 {parsedReplies.map((replyParsed, idx) => (
                   <div
@@ -611,31 +633,10 @@ export function LeadFeed({
                       </span>
                       <ThreadMetaBadges parsed={replyParsed} />
                     </div>
-                    {replyParsed.cleanText}
+                    <LinkedText text={replyParsed.cleanText} knownLinks={lead.links} />
                   </div>
                 ))}
               </div>
-
-              {lead.links.length > 0 && (
-                <div className="space-y-1.5 pt-1">
-                  <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                    <Link2 className="w-3 h-3" /> Links ({lead.links.length})
-                  </div>
-                  <div className="space-y-1">
-                    {lead.links.map((link) => (
-                      <a
-                        key={link}
-                        href={link}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="block truncate text-[11px] text-sky-400 hover:underline bg-slate-950 px-2.5 py-1.5 rounded border border-slate-800"
-                      >
-                        {link}
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         </article>
