@@ -1,0 +1,38 @@
+schema: spec-driven
+
+context: |
+  - This repository is public: never put personal data, credentials, local config values, scraped posts, logs, or digests into specs, designs, fixtures, or commits. Use `config/*.example.json` templates only.
+  - Keep `leads` storage non-destructive: rescore and classification must never delete rows, and re-scrapes must never overwrite `status`, `notes`, `dm_draft`, `email_subject_draft`, or `email_body_draft`.
+  - Keep `search` and `accounts` datasets isolated across queries, deduplication, run history, and digests. Only the `tracker` view merges both datasets, and it must always retain `pinned` and `applied` leads even if later marked `excluded`.
+  - `POST /api/classify` is enrichment-only: only fill blank `roles`, `company_text`, and `llm_summary`; never modify `excluded`, `exclude_reason`, or `passed`.
+  - Incremental scrape cutoffs derive directly from `MAX(posted_at)` in `leads` (with a 12h safety overlap) rather than a separate checkpoint table.
+  - Keep outreach and auth human-in-the-loop: DM pre-fill and email drafts must never auto-send, and login/CAPTCHA/verification gates must pause for manual user action instead of bypassing them.
+  - Any flow touching the shared Playwright profile (`data/browser-profile`) must coordinate with both `ScrapeJobManager` and `dm-browser.ts` (`isDmBrowserOpen()`).
+  - `LeadDrawer` expanded modal state is per-post only: do not persist it in `localStorage` and reset it on lead switch or close.
+  - Grow `openspec/specs/` incrementally from archived changes; do not generate retroactive baseline specs for untouched modules.
+
+rules:
+  proposal:
+    - State explicitly what is in scope and out of scope.
+    - Note whether the change alters SQLite schema/migrations or gitignored config schemas (requiring matching `config/*.example.json` updates).
+  specs:
+    - Write testable behavior and invariants, not file paths or implementation details.
+    - Call out dataset isolation (`search` vs `accounts`) and safe-merge / non-destructive behavior wherever leads or runs are affected.
+  design:
+    - Address contract mirroring between `src/types.ts` and `dashboard/src/types.ts` when API/data shapes change.
+    - Address browser-profile locking when adding or modifying Playwright flows.
+    - Note CLI vs HTTP API parity when touching shared operations (`rescore`, `dedupe`, `digest`, `list`).
+  tasks:
+    - When adding a new `tests/*.test.ts` file, include updating the explicit test file list in `package.json`.
+    - Pair any config schema change with updates to `config/*.example.json`, `src/settings.ts` validators, and tests.
+
+operations:
+  apply:
+    guidance:
+      - Run `npm run build` and `npm test` to verify changes.
+      - Keep SQLite schema migrations idempotent and preserve user triage/draft fields.
+      - Verify new tests are included in `package.json`'s `"test"` script and actually execute.
+  archive:
+    guidance:
+      - Confirm delta specs match the verified implementation and tests pass before archiving.
+      - Before committing/pushing, verify `git status` stages no gitignored, personal, or secret files (`data/`, `logs/`, `digests/`, `.env`, `GEMINI.md`, `config/*.json`, `config/*.local.json`).
