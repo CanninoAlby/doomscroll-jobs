@@ -42,7 +42,7 @@
 ## 8. Integration Verification & Free-Tier Deployment Readiness
 
 - [x] 8.1 Run full `npm run build` and `npm test`, then exercise local Worker + D1 + R2 end-to-end with two separate test accounts verifying: auth gate & Turnstile denial, CV upload/parse/delete, non-developer post ingestion & distinct per-user scores, dataset isolation (`search` vs `accounts`), Tracker retention when excluded, AI quota fallback, zero auto-send outreach, and account deletion purge
-- [ ] 8.2 Deploy MVP to Cloudflare Free Tier via `cf` CLI (with production Workers secrets configured out-of-band), run `npm run scrape:push` with a small test batch, verify data freshness and live Worker CPU/request metrics stay within Free Tier limits, and confirm `git status` stages zero personal, config, or secret files
+- [x] 8.2 Deploy MVP to Cloudflare Free Tier via `cf` CLI (with production Workers secrets configured out-of-band), run `npm run scrape:push` with a small test batch, verify data freshness and live Worker CPU/request metrics stay within Free Tier limits, and confirm `git status` stages zero personal, config, or secret files
 
 ## Workflow follow-up
 

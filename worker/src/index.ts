@@ -337,8 +337,12 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     const cvs = await env.DB.prepare('SELECT r2_key FROM user_cvs WHERE user_id = ?')
       .bind(user.id)
       .all<{ r2_key: string }>();
-    for (const row of cvs.results ?? []) {
-      await env.CVS.delete(row.r2_key).catch(() => {});
+    if (env.CVS) {
+      for (const row of cvs.results ?? []) {
+        if (row.r2_key && row.r2_key !== 'd1-text-only') {
+          await env.CVS.delete(row.r2_key).catch(() => {});
+        }
+      }
     }
 
     await env.DB.batch([
@@ -380,24 +384,28 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
 
     const ext = lowerName.endsWith('.docx') ? 'docx' : 'pdf';
     const cvId = crypto.randomUUID();
-    const r2Key = `cvs/${user.id}/${cvId}.${ext}`;
+    const r2Key = env.CVS ? `cvs/${user.id}/${cvId}.${ext}` : 'd1-text-only';
     const mimeType =
       ext === 'docx'
         ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
         : 'application/pdf';
 
-    // Remove previous CV object cleanly when replacing
-    const prev = await env.DB.prepare('SELECT id, r2_key FROM user_cvs WHERE user_id = ?')
-      .bind(user.id)
-      .all<{ id: string; r2_key: string }>();
-    for (const old of prev.results ?? []) {
-      await env.CVS.delete(old.r2_key).catch(() => {});
-    }
+    // Remove previous CV object cleanly when replacing (if R2 binary storage is enabled)
+    if (env.CVS) {
+      const prev = await env.DB.prepare('SELECT id, r2_key FROM user_cvs WHERE user_id = ?')
+        .bind(user.id)
+        .all<{ id: string; r2_key: string }>();
+      for (const old of prev.results ?? []) {
+        if (old.r2_key && old.r2_key !== 'd1-text-only') {
+          await env.CVS.delete(old.r2_key).catch(() => {});
+        }
+      }
 
-    await env.CVS.put(r2Key, file.stream(), {
-      httpMetadata: { contentType: mimeType },
-      customMetadata: { userId: user.id, originalName: file.name.slice(0, 120) },
-    });
+      await env.CVS.put(r2Key, file.stream(), {
+        httpMetadata: { contentType: mimeType },
+        customMetadata: { userId: user.id, originalName: file.name.slice(0, 120) },
+      });
+    }
 
     const now = new Date().toISOString();
     const cleanText = extractedTextRaw.slice(0, MAX_CV_TEXT_CHARS).trim();
@@ -421,12 +429,20 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
   }
 
   if (pathname === '/api/cv' && method === 'GET') {
+    if (!env.CVS) {
+      return json(
+        { ok: false, error: 'Raw CV file storage (R2) is disabled on this deployment. Extracted CV text is stored privately in your profile.' },
+        404
+      );
+    }
     const cvRow = await env.DB.prepare(
       'SELECT r2_key, filename, mime_type FROM user_cvs WHERE user_id = ? ORDER BY uploaded_at DESC LIMIT 1'
     )
       .bind(user.id)
       .first<{ r2_key: string; filename: string; mime_type: string }>();
-    if (!cvRow) return json({ ok: false, error: 'No CV stored for this account.' }, 404);
+    if (!cvRow || cvRow.r2_key === 'd1-text-only') {
+      return json({ ok: false, error: 'No downloadable CV file stored for this account.' }, 404);
+    }
     const obj = await env.CVS.get(cvRow.r2_key);
     if (!obj) return json({ ok: false, error: 'CV file not found in storage.' }, 404);
     return new Response(obj.body, {
@@ -441,11 +457,15 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
   }
 
   if (pathname === '/api/cv' && method === 'DELETE') {
-    const prev = await env.DB.prepare('SELECT r2_key FROM user_cvs WHERE user_id = ?')
-      .bind(user.id)
-      .all<{ r2_key: string }>();
-    for (const old of prev.results ?? []) {
-      await env.CVS.delete(old.r2_key).catch(() => {});
+    if (env.CVS) {
+      const prev = await env.DB.prepare('SELECT r2_key FROM user_cvs WHERE user_id = ?')
+        .bind(user.id)
+        .all<{ r2_key: string }>();
+      for (const old of prev.results ?? []) {
+        if (old.r2_key && old.r2_key !== 'd1-text-only') {
+          await env.CVS.delete(old.r2_key).catch(() => {});
+        }
+      }
     }
     await env.DB.prepare('DELETE FROM user_cvs WHERE user_id = ?').bind(user.id).run();
     return json({ ok: true, deleted: true });

@@ -21,11 +21,10 @@ export default defineConfig(({ mode }) => ({
       ASSETS: bindings.assets(),
       AI: bindings.ai({ dev: { remote: true } }),
       DB: bindings.d1({
-        name: mode === 'production' ? 'doomscroll-jobs-db' : 'doomscroll-jobs-db-dev',
+        name: mode === 'development' ? 'doomscroll-jobs-db-dev' : 'doomscroll-jobs-db',
       }),
-      CVS: bindings.r2({
-        name: mode === 'production' ? 'doomscroll-jobs-cvs' : 'doomscroll-jobs-cvs-dev',
-      }),
+      // Optional R2 bucket for raw PDF/DOCX binary storage (enable R2 in Cloudflare Dashboard first):
+      // CVS: bindings.r2({ name: 'doomscroll-jobs-cvs' }),
     },
   },
 }));

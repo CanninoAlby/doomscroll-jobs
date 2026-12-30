@@ -1,6 +1,6 @@
 export interface WorkerEnv {
   DB: D1Database;
-  CVS: R2Bucket;
+  CVS?: R2Bucket;
   AI: Ai;
   ASSETS: Fetcher;
   BETTER_AUTH_SECRET: string;
