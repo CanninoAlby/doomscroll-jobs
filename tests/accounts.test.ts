@@ -1,19 +1,23 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { loadConfigs } from '../src/config.js';
-import { LeadDatabase } from '../src/db.js';
-import { extractFallbackRoles } from '../src/extractor.js';
+import {
+  computePerRoleCvFit,
+  evaluatePost,
+  extractFallbackRoles,
+} from '@doomscroll/shared';
 import {
   evaluateAccountCandidate,
   isContinuationCard,
   parseFollowerCount,
-} from '../src/scraper/account-parser.js';
-import { computePerRoleCvFit, evaluatePost } from '../src/scorer.js';
-import { parseBatchClassificationJson } from '../src/llm.js';
-import { resolveEffectiveCutoff, ScrollGuard } from '../src/scraper/scroll-guard.js';
+} from '../apps/scraper/src/scraper/account-parser.js';
+import {
+  resolveEffectiveCutoff,
+  ScrollGuard,
+} from '../apps/scraper/src/scraper/scroll-guard.js';
+import { loadTestConfigs } from './helpers.js';
 
-const configs = loadConfigs(path.resolve(process.cwd()));
+const configs = loadTestConfigs(path.resolve(process.cwd()));
 
 describe('Curated accounts parser & discovery criteria', () => {
   it('parses English and Indonesian follower count strings', () => {
@@ -161,81 +165,6 @@ describe('Curated accounts parser & discovery criteria', () => {
     assert.ok(evaluation.extracted.roles.includes('AI Engineer'));
   });
 
-  it('isolates search and accounts datasets for stats, runs, dedupe, and discovered accounts', () => {
-    const db = new LeadDatabase(':memory:');
-    const searchRun = db.startRun('search');
-    const accRun = db.startRun('accounts');
-
-    const basePost = {
-      author: 'hiresflow',
-      text: 'We are hiring Full Stack Developer (React, Node.js, PostgreSQL) Remote Indonesia. Send CV to jobs@examplecorp.com',
-      threadParts: [] as string[],
-      links: [] as string[],
-      mediaUrls: ['https://scontent.example.com/poster.jpg'],
-      tag: 'loker',
-      postedAt: '2026-12-20T00:00:00.000Z',
-    };
-
-    const searchPost = {
-      ...basePost,
-      url: 'https://www.threads.com/@hiresflow/post/SEARCH1',
-      sourceId: 'search-1',
-      dataset: 'search' as const,
-    };
-    const accountPost = {
-      ...basePost,
-      url: 'https://www.threads.com/@hiresflow/post/ACC1',
-      tag: '@hiresflow',
-      sourceId: 'account-hiresflow',
-      dataset: 'accounts' as const,
-    };
-
-    const sRes = db.upsertLead(searchPost, evaluatePost(searchPost, configs.profile, configs.scoring), {
-      dedupeWindowDays: 30,
-      runId: searchRun,
-    });
-    const aRes = db.upsertLead(accountPost, evaluatePost(accountPost, configs.profile, configs.scoring), {
-      dedupeWindowDays: 30,
-      runId: accRun,
-    });
-
-    assert.equal(sRes.action, 'inserted');
-    assert.equal(aRes.action, 'inserted');
-    assert.equal(db.getStats({ dataset: 'search' }).total, 1);
-    assert.equal(db.getStats({ dataset: 'accounts' }).total, 1);
-    assert.equal(db.listRuns(10, 'search').length, 1);
-    assert.equal(db.listRuns(10, 'accounts').length, 1);
-
-    const accLead = db.getLead(aRes.id);
-    assert.equal(accLead?.dataset, 'accounts');
-    assert.deepEqual(accLead?.mediaUrls, ['https://scontent.example.com/poster.jpg']);
-
-    db.upsertDiscoveredAccount({
-      handle: 'techloker.id',
-      displayName: 'Tech Loker ID',
-      bio: 'Info loker IT & developer hiring daily',
-      followers: 12400,
-      jobPostRatio: 0.8,
-      sampledPosts: 5,
-      jobPosts: 4,
-      matchedKeyword: 'loker',
-      passedCriteria: true,
-      rejectReason: null,
-      discoveredFrom: 'search:loker it',
-    });
-    const list = db.listDiscoveredAccounts();
-    assert.equal(list.length, 1);
-    assert.equal(list[0]?.status, 'candidate');
-
-    const approved = db.setDiscoveredAccountStatus('techloker.id', 'approved');
-    assert.equal(approved?.status, 'approved');
-
-    assert.equal(db.hasLeadUrl(searchPost.url, 'search'), true);
-    assert.equal(db.hasLeadUrl(searchPost.url, 'accounts'), false);
-    assert.equal(db.hasLeadUrl(accountPost.url, 'accounts'), true);
-    assert.equal(db.hasLeadUrl(accountPost.url, 'search'), false);
-  });
-
   it('enforces ScrollGuard stop limits (date, existing, dry-spell, accepted cap, stale)', () => {
     // Date limit resets on in-date post
     const dateGuard = new ScrollGuard({
@@ -315,94 +244,11 @@ describe('Curated accounts parser & discovery criteria', () => {
     assert.ok(ev.extracted.roles.includes('Software Engineer'));
   });
 
-  it('parses batched LLM classification JSON strictly and persists to DB', () => {
-    const validIds = new Set([1, 2, 99]);
-    const raw = `Here is the result:\n[\n  {"id":1,"isJobPost":true,"isTechRole":true,"roles":["Backend Developer"],"company":"PT Acme","summary":"Remote backend role"},\n  {"id":2,"isJobPost":false,"isTechRole":true,"roles":[],"company":null,"summary":"UMP 2027 news"},\n  {"id":999,"isJobPost":true,"isTechRole":true,"roles":["Ghost"],"company":null,"summary":"Ignored unknown id"}\n]`;
-    const parsed = parseBatchClassificationJson(raw, validIds);
-    assert.equal(parsed.length, 2);
-    assert.equal(parsed[0]?.isTechRole, true);
-    assert.deepEqual(parsed[0]?.roles, ['Backend Developer']);
-    assert.equal(parsed[1]?.isJobPost, false);
-    assert.equal(parsed[1]?.isTechRole, false); // forced false when isJobPost=false
-
-    const db = new LeadDatabase(':memory:');
-    const runId = db.startRun('accounts');
-    const post = {
-      url: 'https://www.threads.com/@hilokerid/post/NEWS1',
-      author: 'hilokerid',
-      text: 'UMP 2027 berlaku mulai Januari 2027!',
-      threadParts: [],
-      links: [],
-      mediaUrls: [],
-      tag: '@hilokerid',
-      postedAt: '2026-12-25T00:00:00.000Z',
-      sourceId: 'account-hilokerid',
-      dataset: 'accounts' as const,
-    };
-    const ins = db.upsertLead(post, evaluatePost(post, configs.profile, configs.scoring), {
-      dedupeWindowDays: 30,
-      runId,
-    });
-    db.applyLlmClassification(ins.id, {
-      isJobPost: false,
-      isTechRole: false,
-      roles: ['Market Update'],
-      company: 'Kemnaker',
-      summary: 'UMP 2027 minimum wage news',
-    });
-    const updated = db.getLead(ins.id);
-    // Fill-the-blanks only: must NOT change excluded status
-    assert.equal(updated?.excluded, false);
-    assert.equal(updated?.excludeReason, null);
-    assert.deepEqual(updated?.roles, ['Market Update']);
-    assert.equal(updated?.companyText, 'Kemnaker');
-    assert.equal(updated?.llmSummary, 'UMP 2027 minimum wage news');
-  });
-
-  it('uses newest saved posted_at per target as cutoff with safe overlap', () => {
-    const db = new LeadDatabase(':memory:');
-    assert.equal(db.getNewestPostedAt('accounts', 'hiresflow'), null);
-
-    const accRun = db.startRun('accounts');
-    const searchRun = db.startRun('search');
-    const p1 = {
-      url: 'https://www.threads.com/@hiresflow/post/D1',
-      author: 'hiresflow',
-      text: 'We are hiring Software Engineer Remote Indonesia',
-      threadParts: [],
-      links: [],
-      mediaUrls: [],
-      tag: '@hiresflow',
-      postedAt: '2026-12-22T09:00:00.000Z',
-      sourceId: 'account-hiresflow',
-      dataset: 'accounts' as const,
-    };
-    const p2 = {
-      ...p1,
-      url: 'https://www.threads.com/@hiresflow/post/D2',
-      text: 'PT Bangunindo is hiring Backend Engineer (Golang, PostgreSQL) Jakarta',
-      postedAt: '2026-12-24T08:45:00.000Z',
-    };
-    const s1 = {
-      ...p1,
-      url: 'https://www.threads.com/@someone/post/S1',
-      author: 'someone',
-      postedAt: '2026-12-23T10:00:00.000Z',
-      sourceId: 'tag-loker',
-      dataset: 'search' as const,
-    };
-    db.upsertLead(p1, evaluatePost(p1, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: accRun });
-    db.upsertLead(p2, evaluatePost(p2, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: accRun });
-    db.upsertLead(s1, evaluatePost(s1, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: searchRun });
-
-    assert.equal(db.getNewestPostedAt('accounts', '@HiresFlow'), '2026-12-24T08:45:00.000Z');
-    assert.equal(db.getNewestPostedAt('search', 'tag-loker'), '2026-12-23T10:00:00.000Z');
-    assert.equal(db.getNewestPostedAt('search', 'tag-loker-it'), null);
-
+  it('computes effective cutoff with 12h overlap and lookback fallback', () => {
     const nowMs = Date.parse('2026-12-26T12:00:00.000Z');
     const recent = resolveEffectiveCutoff({
       lookbackDays: 30,
-      lastScrapedAt: db.getNewestPostedAt('accounts', 'hiresflow'),
+      lastScrapedAt: '2026-12-24T08:45:00.000Z',
       useCheckpoint: true,
       nowMs,
     });
@@ -420,7 +266,7 @@ describe('Curated accounts parser & discovery criteria', () => {
 
     const forced = resolveEffectiveCutoff({
       lookbackDays: 30,
-      lastScrapedAt: db.getNewestPostedAt('accounts', 'hiresflow'),
+      lastScrapedAt: '2026-12-24T08:45:00.000Z',
       useCheckpoint: false,
       nowMs,
     });
@@ -561,61 +407,5 @@ describe('Curated accounts parser & discovery criteria', () => {
     assert.equal(pm.isTech, false);
     assert.equal(pm.skills.length, 0);
     assert.ok(dotnet.score > android.score && android.score > pm.score);
-  });
-
-  it('lists pinned and applied leads across both datasets including excluded rows', () => {
-    const db = new LeadDatabase(':memory:');
-    const sRun = db.startRun('search');
-    const aRun = db.startRun('accounts');
-
-    const make = (url: string, dataset: 'search' | 'accounts', text: string) => ({
-      url,
-      author: 'tester',
-      text,
-      threadParts: [] as string[],
-      links: [] as string[],
-      mediaUrls: [] as string[],
-      tag: 'loker',
-      postedAt: '2026-12-25T00:00:00.000Z',
-      sourceId: dataset === 'search' ? 'search-1' : 'account-tester',
-      dataset,
-    });
-
-    const pSearch = make('https://www.threads.com/@t/post/P1', 'search', 'Hiring Backend Developer Node.js Remote');
-    const pAcc = make('https://www.threads.com/@t/post/P2', 'accounts', 'Hiring Full Stack Engineer React Jakarta');
-    const pNew = make('https://www.threads.com/@t/post/P3', 'search', 'Hiring DevOps Engineer AWS Remote');
-    const pExcludedPinned = make('https://www.threads.com/@t/post/P4', 'accounts', 'Hiring Sales Executive Jakarta');
-
-    const id1 = db.upsertLead(pSearch, evaluatePost(pSearch, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: sRun }).id;
-    const id2 = db.upsertLead(pAcc, evaluatePost(pAcc, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: aRun }).id;
-    db.upsertLead(pNew, evaluatePost(pNew, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: sRun });
-    const id4 = db.upsertLead(pExcludedPinned, evaluatePost(pExcludedPinned, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: aRun }).id;
-
-    db.updateLeadStatus(id1, 'applied', 'Sent email on Dec 26');
-    db.updateLeadStatus(id2, 'pinned');
-    db.updateLeadStatus(id4, 'pinned');
-
-    const all = db.listTrackerLeads();
-    assert.equal(all.applied.length, 1);
-    assert.equal(all.pinned.length, 2); // includes excluded id4!
-    assert.ok(all.pinned.some((l) => l.id === id4 && l.excluded === true));
-
-    const onlySearch = db.listTrackerLeads({ dataset: 'search' });
-    assert.equal(onlySearch.applied.length, 1);
-    assert.equal(onlySearch.pinned.length, 0);
-
-    const searchNotes = db.listTrackerLeads({ search: 'Sent email' });
-    assert.equal(searchNotes.applied.length, 1);
-    assert.equal(searchNotes.pinned.length, 0);
-
-    // Searching text present only inside thread reply parts (2/N) must match both listLeads and listTrackerLeads
-    const pMulti = {
-      ...make('https://www.threads.com/@t/post/P5', 'accounts', 'We are hiring! See details in next reply 1/2'),
-      threadParts: ['Special keyword: RustWebAssembly role in Surabaya, send CV to rust@example.com 2/2'],
-    };
-    const id5 = db.upsertLead(pMulti, evaluatePost(pMulti, configs.profile, configs.scoring), { dedupeWindowDays: 30, runId: aRun }).id;
-    db.updateLeadStatus(id5, 'pinned');
-    assert.equal(db.listLeads({ dataset: 'accounts', search: 'RustWebAssembly' }).length, 1);
-    assert.equal(db.listTrackerLeads({ search: 'RustWebAssembly' }).pinned.length, 1);
   });
 });

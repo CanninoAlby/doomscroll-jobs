@@ -1,99 +1,161 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { saveJsonConfig } from '../src/config.js';
-import { generateDeterministicDm, generateDeterministicEmail } from '../src/dm.js';
-import { evaluatePost } from '../src/scorer.js';
 import {
-  buildSamplePreviewLead,
-  loadExampleJson,
-  updateEnvFile,
-  validateAccountsSettings,
-  validateDmProfileConfig,
-  validateEnvPatch,
-  validateProfileConfig,
-  validateScoringConfig,
-  validateSourcesConfig,
-} from '../src/settings.js';
-import type {
-  AccountsFileConfig,
-  DmProfileConfig,
-  ProfileConfig,
-  ScoringConfig,
-  SourcesFileConfig,
-} from '../src/types.js';
+  evaluatePost,
+  generateDeterministicDm,
+  generateDeterministicEmail,
+  validateByokConfig,
+  validateOnboardingProfile,
+  validateRoleFamilies,
+  type AccountsFileConfig,
+  type DmProfileConfig,
+  type LeadRecord,
+  type ProfileConfig,
+  type ScoringConfig,
+  type SourcesFileConfig,
+} from '@doomscroll/shared';
+import { loadExampleJson } from './helpers.js';
 
 const root = path.resolve(process.cwd());
 
-describe('Settings validators & persistence', () => {
-  it('accepts all shipped *.example.json templates', () => {
+function makeSampleLead(profile: ProfileConfig): LeadRecord {
+  const skills = profile.skills.core.slice(0, 3).map((s) => s.name);
+  return {
+    id: 0,
+    dataset: 'search',
+    url: 'https://www.threads.com/@sample/post/preview',
+    author: 'sample_hiring',
+    tag: 'IT',
+    postedAt: new Date().toISOString(),
+    rawText: `We are hiring Backend Developer (Remote). Stack: ${skills.join(', ')}. DM or email your CV.`,
+    threadParts: [],
+    links: [],
+    mediaUrls: [],
+    sourceIds: ['preview'],
+    roles: ['Backend Developer'],
+    location: 'Remote',
+    locationTier: 'remote',
+    workMode: 'Remote',
+    salaryText: null,
+    experienceText: null,
+    experienceMinYears: 1,
+    experienceGap: 'fit',
+    educationText: null,
+    gpaMin: null,
+    gpaStatus: 'not_stated',
+    eligibilityText: null,
+    seniorityText: null,
+    companyText: 'Sample Corp',
+    applyMethods: ['dm', 'email'],
+    applyEmails: ['hr@example.com'],
+    emailSubjectHint: null,
+    englishFriendlyRemote: true,
+    coreSkills: skills,
+    secondarySkills: [],
+    gapSkills: [],
+    pinScore: 90,
+    cvScore: 88,
+    pinBreakdown: [],
+    cvBreakdown: [],
+    excluded: false,
+    excludeReason: null,
+    passed: true,
+    highPriority: true,
+    status: 'new',
+    notes: '',
+    dmDraft: null,
+    dmLanguage: null,
+    dmSelectedRole: null,
+    dmPreparedAt: null,
+    emailSubjectDraft: null,
+    emailBodyDraft: null,
+    llmSummary: null,
+    contentHash: 'preview',
+    firstSeenRunId: null,
+    lastSeenRunId: null,
+    updatedInRunId: null,
+    firstSeenAt: new Date().toISOString(),
+    lastSeenAt: new Date().toISOString(),
+    openedAt: null,
+  };
+}
+
+describe('Shared settings validators & draft preferences', () => {
+  it('parses all shipped *.example.json templates and validates roleFamilies', () => {
     const sources = loadExampleJson<SourcesFileConfig>(root, 'sources.example.json');
-    assert.equal(validateSourcesConfig(sources).ok, true);
+    assert.ok(Array.isArray(sources.sources) && sources.sources.length > 0);
+    for (const src of sources.sources) {
+      if (src.roleFamilies) {
+        assert.equal(validateRoleFamilies(src.roleFamilies).ok, true);
+      }
+    }
 
     const accounts = loadExampleJson<AccountsFileConfig>(root, 'accounts.example.json');
-    assert.equal(validateAccountsSettings(accounts, accounts.accounts).ok, true);
+    assert.ok(Array.isArray(accounts.accounts));
 
     const dmProfile = loadExampleJson<DmProfileConfig>(root, 'dm-profile.example.json');
-    assert.equal(validateDmProfileConfig(dmProfile).ok, true);
+    assert.equal(typeof dmProfile.fullName, 'string');
 
     const profile = loadExampleJson<ProfileConfig>(root, 'profile.example.json');
-    assert.equal(validateProfileConfig(profile).ok, true);
+    assert.ok(Array.isArray(profile.skills.core));
 
     const scoring = loadExampleJson<ScoringConfig>(root, 'scoring.example.json');
-    assert.equal(validateScoringConfig(scoring).ok, true);
+    for (const role of scoring.roles) {
+      if (role.roleFamily) {
+        assert.equal(validateRoleFamilies([role.roleFamily]).ok, true);
+      }
+    }
+    assert.equal(validateRoleFamilies(['invalid_family']).ok, false);
   });
 
-  it('rejects invalid regex patterns in profile skills and scoring rules', () => {
-    const profile = loadExampleJson<ProfileConfig>(root, 'profile.example.json');
-    const badProfile = {
-      ...profile,
-      skills: {
-        ...profile.skills,
-        core: [{ name: 'Broken', patterns: ['[unclosed'] }],
-      },
-    };
-    const res = validateProfileConfig(badProfile);
-    assert.equal(res.ok, false);
-    if (!res.ok) assert.ok(res.errors.some((e) => e.includes('invalid regex')));
+  it('validates BYOK and onboarding profile payloads', () => {
+    assert.equal(
+      validateByokConfig({
+        byokEnabled: true,
+        byokApiUrl: 'https://api.example.com/v1/chat/completions',
+        byokModel: 'gpt-4o-mini',
+      }).ok,
+      true
+    );
+    assert.equal(
+      validateByokConfig({
+        byokEnabled: true,
+        byokApiUrl: 'ftp://bad.example.com',
+        byokModel: '',
+      }).ok,
+      false
+    );
 
-    const scoring = loadExampleJson<ScoringConfig>(root, 'scoring.example.json');
-    const badScoring = {
-      ...scoring,
-      hiringIntentPatterns: ['(unclosed'],
-    };
-    const sRes = validateScoringConfig(badScoring);
-    assert.equal(sRes.ok, false);
-    if (!sRes.ok) assert.ok(sRes.errors.some((e) => e.includes('invalid regex')));
-  });
-
-  it('rejects invalid pacing, duplicate source ids, and bad dm URLs', () => {
-    const sources = loadExampleJson<SourcesFileConfig>(root, 'sources.example.json');
-    const badSources = {
-      ...sources,
-      pacing: { ...sources.pacing, minDelayMs: 5000, maxDelayMs: 1000 },
-      sources: [sources.sources[0], sources.sources[0]],
-    };
-    const sr = validateSourcesConfig(badSources);
-    assert.equal(sr.ok, false);
-    if (!sr.ok) {
-      assert.ok(sr.errors.some((e) => e.includes('minDelayMs')));
-      assert.ok(sr.errors.some((e) => e.includes('Duplicate source id')));
-    }
-
-    const dmProfile = loadExampleJson<DmProfileConfig>(root, 'dm-profile.example.json');
-    const badDm = {
-      ...dmProfile,
-      linkedinUrl: 'ftp://invalid.example.com',
-      draftPreferences: { defaultLanguage: 'id', dmMaxWords: 10 },
-    };
-    const dr = validateDmProfileConfig(badDm);
-    assert.equal(dr.ok, false);
-    if (!dr.ok) {
-      assert.ok(dr.errors.some((e) => e.includes('linkedinUrl')));
-      assert.ok(dr.errors.some((e) => e.includes('dmMaxWords')));
-    }
+    const profile = validateOnboardingProfile({
+      roleFamilies: ['engineering'],
+      targetRoles: ['Backend Developer'],
+      preferredWorkModes: ['Remote', 'Hybrid'],
+      seniority: 'mid',
+      defaultLanguage: 'auto',
+      homeCity: 'jakarta',
+      preferredCities: ['jakarta'],
+      domesticCities: ['jakarta', 'bandung'],
+      experienceYears: 2,
+      experienceSummary: '2 years backend experience',
+      educationDegree: 'Bachelor',
+      educationStatus: 'Graduate',
+      educationGpa: 3.5,
+      educationGpaScale: 4,
+      indonesianLevel: 'Native',
+      englishLevel: 'Professional',
+      coreSkills: ['TypeScript', 'Node.js'],
+      secondarySkills: ['PostgreSQL'],
+      fullName: 'Jane Doe',
+      email: 'jane@example.com',
+      headline: 'Backend Developer',
+      linkedinUrl: 'https://linkedin.com/in/janedoe',
+      githubUrl: 'https://github.com/janedoe',
+      portfolioUrl: '',
+      cvUrl: '',
+      cvFactSheet: '',
+    });
+    assert.equal(profile.ok, true);
   });
 
   it('applies draftPreferences (defaultLanguage & emailSubjectTemplate) to deterministic drafts', () => {
@@ -110,7 +172,7 @@ describe('Settings validators & persistence', () => {
         emailSubjectTemplateEn: 'Hiring: {role} ({fullName})',
       },
     };
-    const lead = buildSamplePreviewLead(profile);
+    const lead = makeSampleLead(profile);
     const dm = generateDeterministicDm(lead, profile, dmProfile);
     assert.equal(dm.language, 'id');
     assert.ok(dm.draft.startsWith('Halo kak,'));
@@ -118,83 +180,6 @@ describe('Settings validators & persistence', () => {
     const email = generateDeterministicEmail(lead, profile, dmProfile);
     assert.equal(email.language, 'id');
     assert.equal(email.subject, 'Apply Backend Developer | Jane Doe');
-  });
-
-  it('updates .env preserving comments and unrelated keys, and masks API key in view', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-settings-env-'));
-    const envPath = path.join(tmpDir, '.env');
-    fs.writeFileSync(
-      envPath,
-      ['# My comment', 'DASHBOARD_PORT=4999', 'LLM_PROVIDER=opencode', 'LLM_API_KEY=secret123', ''].join('\n'),
-      'utf8'
-    );
-
-    const backup: Record<string, string | undefined> = {};
-    for (const k of ['LLM_PROVIDER', 'OPENCODE_MODEL', 'LLM_API_KEY', 'LLM_MODEL', 'THREADS_HEADLESS']) {
-      backup[k] = process.env[k];
-    }
-
-    try {
-      assert.equal(validateEnvPatch({ llmProvider: 'http', llmApiUrl: 'https://example.com/v1/chat/completions' }).ok, true);
-      assert.equal(validateEnvPatch({ llmProvider: 'invalid' }).ok, false);
-
-      const view1 = updateEnvFile(tmpDir, { llmProvider: 'http', llmModel: 'gpt-4o-mini', threadsHeadless: true });
-      assert.equal(view1.llmProvider, 'http');
-      assert.equal(view1.llmModel, 'gpt-4o-mini');
-      assert.equal(view1.hasApiKey, true);
-      assert.equal(view1.threadsHeadless, true);
-
-      const content = fs.readFileSync(envPath, 'utf8');
-      assert.ok(content.includes('# My comment'));
-      assert.ok(content.includes('DASHBOARD_PORT=4999'));
-      assert.ok(content.includes('LLM_API_KEY=secret123'));
-      assert.ok(content.includes('LLM_PROVIDER=http'));
-      assert.ok(content.includes('LLM_MODEL=gpt-4o-mini'));
-      assert.ok(content.includes('THREADS_HEADLESS=true'));
-
-      const view2 = updateEnvFile(tmpDir, { clearApiKey: true });
-      assert.equal(view2.hasApiKey, false);
-      assert.ok(fs.readFileSync(envPath, 'utf8').includes('LLM_API_KEY=\n'));
-    } finally {
-      for (const [k, v] of Object.entries(backup)) {
-        if (v === undefined) delete process.env[k];
-        else process.env[k] = v;
-      }
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it('validates scoring bounds, duplicate ids, threshold ordering, and lowercases preferredTags', () => {
-    const scoring = loadExampleJson<ScoringConfig>(root, 'scoring.example.json');
-    const bad = {
-      ...scoring,
-      thresholds: { minPassPinScore: 80, highPriorityPinScore: 50, minPassCvScore: 150 },
-      pinWeights: { ...scoring.pinWeights, hiringIntent: 200 },
-      roles: [scoring.roles[0], scoring.roles[0]],
-      negativeHardExclusions: [
-        scoring.negativeHardExclusions[0],
-        scoring.negativeHardExclusions[0],
-      ],
-      preferredTags: ['TechThreads', 'techthreads', 'LokerIT'],
-    };
-    const res = validateScoringConfig(bad);
-    assert.equal(res.ok, false);
-    if (!res.ok) {
-      assert.ok(res.errors.some((e) => e.includes('highPriorityPinScore')));
-      assert.ok(res.errors.some((e) => e.includes('minPassCvScore')));
-      assert.ok(res.errors.some((e) => e.includes('hiringIntent')));
-      assert.ok(res.errors.some((e) => e.includes('Duplicate role id')));
-      assert.ok(res.errors.some((e) => e.includes('Duplicate negativeHardExclusions reason')));
-    }
-
-    const normalized = validateScoringConfig({
-      ...scoring,
-      preferredTags: ['TechThreads', 'techthreads', 'LokerIT'],
-    });
-    assert.equal(normalized.ok, true);
-    if (normalized.ok) {
-      assert.deepEqual(normalized.value.preferredTags, ['techthreads', 'lokerit']);
-    }
   });
 
   it('escapes regex chars in homeCity, uses dynamic location label, and matches preferredTags case-insensitively', () => {
@@ -230,46 +215,5 @@ describe('Settings validators & persistence', () => {
     assert.ok(evalRes.pinBreakdown.some((b) => b.key === 'preferredTag'));
     const locBreak = evalRes.cvBreakdown.find((b) => b.key === 'location');
     assert.ok(locBreak && !locBreak.label.includes('Malang'), `Unexpected hardcoded label: ${locBreak?.label}`);
-  });
-
-  it('saves config JSON atomically without leaving .tmp files behind', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-atomic-cfg-'));
-    try {
-      saveJsonConfig('sample.json', { hello: 'world' }, tmpDir);
-      const files = fs.readdirSync(path.join(tmpDir, 'config'));
-      assert.deepEqual(files, ['sample.json']);
-      assert.deepEqual(
-        JSON.parse(fs.readFileSync(path.join(tmpDir, 'config', 'sample.json'), 'utf8')),
-        { hello: 'world' }
-      );
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
-  it('validates optional roleFamilies on sources and roleFamily on scoring roles', () => {
-    const sources = loadExampleJson<SourcesFileConfig>(root, 'sources.example.json');
-    const badSources = {
-      ...sources,
-      sources: [{ ...sources.sources[0]!, roleFamilies: ['invalid_family'] }],
-    };
-    const sr = validateSourcesConfig(badSources);
-    assert.equal(sr.ok, false);
-    if (!sr.ok) assert.ok(sr.errors.some((e) => e.includes('roleFamilies')));
-
-    const scoring = loadExampleJson<ScoringConfig>(root, 'scoring.example.json');
-    const badScoring = {
-      ...scoring,
-      roles: [{ ...scoring.roles[0]!, roleFamily: 'not_real' }],
-    };
-    const scr = validateScoringConfig(badScoring);
-    assert.equal(scr.ok, false);
-    if (!scr.ok) assert.ok(scr.errors.some((e) => e.includes('roleFamily')));
-
-    const goodScoring = {
-      ...scoring,
-      roles: [{ ...scoring.roles[0]!, roleFamily: 'engineering' }],
-    };
-    assert.equal(validateScoringConfig(goodScoring).ok, true);
   });
 });

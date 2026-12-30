@@ -32,12 +32,12 @@ if ($Unregister) {
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $NodePath = (Get-Command node -ErrorAction Stop).Source
-$CliScript = Join-Path $RepoRoot "dist\src\cli.js"
+$CliScript = Join-Path $RepoRoot "apps\scraper\dist\cli.js"
 $LogDir = Join-Path $RepoRoot "logs"
 $LogFile = Join-Path $LogDir "scheduled-scrape.log"
 
 if (-not (Test-Path $CliScript)) {
-  throw "Build missing ($CliScript). Run 'npm run build:server' first."
+  throw "Build missing ($CliScript). Run 'npm run build:scraper' first."
 }
 
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null

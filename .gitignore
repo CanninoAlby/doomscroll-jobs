@@ -1,7 +1,14 @@
 node_modules/
 dist/
-dashboard/node_modules/
-dashboard/dist/
+packages/*/node_modules/
+packages/*/dist/
+apps/*/node_modules/
+apps/*/dist/
+apps/worker/.cf/
+apps/worker/.wrangler/
+apps/worker/.cloudflare/
+dashboard/
+worker/
 data/
 logs/
 digests/
@@ -22,8 +29,3 @@ GEMINI.md
 .cf/
 .wrangler/
 .cloudflare/
-worker/node_modules/
-worker/.cf/
-worker/.wrangler/
-worker/.cloudflare/
-worker/dist/

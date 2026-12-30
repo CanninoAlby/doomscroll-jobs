@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { loadConfigs } from '../src/config.js';
-import { isNearDuplicate } from '../src/dedupe.js';
-import { evaluatePost } from '../src/scorer.js';
+import { evaluatePost, isNearDuplicate } from '@doomscroll/shared';
+import { loadTestConfigs } from './helpers.js';
 
 interface EvalPositive {
   id: string;
@@ -31,7 +30,7 @@ interface EvalFixture {
 }
 
 const root = path.resolve(process.cwd());
-const configs = loadConfigs(root);
+const configs = loadTestConfigs(root);
 const fixture = JSON.parse(
   fs.readFileSync(path.join(root, 'fixtures', 'pinned-eval.json'), 'utf8')
 ) as EvalFixture;

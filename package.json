@@ -1,30 +1,29 @@
 {
   "name": "doomscroll-jobs",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "DoomScroll Jobs — doom-scroll your way into a job. Local web app that turns hiring posts into a swipeable feed with dual scoring, batch dismiss, and Easy Apply drafts (built on Threads today).",
+  "description": "DoomScroll Jobs — monorepo with Cloudflare multi-user web app (@doomscroll/web, @doomscroll/worker), shared pure domain logic (@doomscroll/shared), and standalone Playwright collector (@doomscroll/scraper).",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
-    "build:server": "tsc -p tsconfig.json",
-    "build:dashboard": "npm --prefix dashboard run build",
-    "build": "npm run build:server && npm run build:dashboard",
-    "test": "node --test dist/tests/scorer.test.js dist/tests/dm.test.js dist/tests/db-merge.test.js dist/tests/dedupe.test.js dist/tests/accounts.test.js dist/tests/settings.test.js dist/tests/role-families.test.js dist/tests/ingest-client.test.js dist/tests/worker-schema.test.js",
-    "test:dev": "npm run build:server && npm test",
-    "login": "node dist/src/cli.js login",
-    "probe": "node dist/src/cli.js probe",
-    "probe-dm": "node dist/src/cli.js probe-dm",
-    "scrape": "node dist/src/cli.js scrape",
-    "scrape:push": "node dist/src/cli.js scrape:push",
-    "cloud:create-user": "node dist/src/cli.js cloud:create-user",
-    "rescore": "node dist/src/cli.js rescore",
-    "dedupe": "node dist/src/cli.js dedupe",
-    "list": "node dist/src/cli.js list",
-    "digest": "node dist/src/cli.js digest",
-    "feedback": "node dist/src/cli.js feedback",
-    "serve": "node dist/src/cli.js serve"
-  },
-  "dependencies": {
-    "playwright": "^1.56.1"
+    "build:shared": "npm -w @doomscroll/shared run build",
+    "build:scraper": "npm -w @doomscroll/scraper run build",
+    "build:web": "npm -w @doomscroll/web run build",
+    "build:worker": "npm -w @doomscroll/worker run build",
+    "build": "npm run build:shared && npm run build:scraper && npm run build:web && npm run build:worker",
+    "build:tests": "tsc -p tsconfig.json",
+    "test": "npm run build:shared && npm run build:tests && node --test dist/tests/scorer.test.js dist/tests/dm.test.js dist/tests/dedupe.test.js dist/tests/accounts.test.js dist/tests/settings.test.js dist/tests/role-families.test.js dist/tests/ingest-client.test.js dist/tests/buffer-db.test.js dist/tests/worker-schema.test.js",
+    "typecheck:worker": "npm -w @doomscroll/worker run typecheck",
+    "dev:worker": "npm -w @doomscroll/worker run dev",
+    "deploy:worker": "npm run build:shared && npm run build:web && npm -w @doomscroll/worker run deploy",
+    "login": "node apps/scraper/dist/cli.js login",
+    "probe": "node apps/scraper/dist/cli.js probe",
+    "scrape": "node apps/scraper/dist/cli.js scrape",
+    "scrape:push": "node apps/scraper/dist/cli.js scrape:push",
+    "cloud:create-user": "node apps/scraper/dist/cli.js cloud:create-user"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

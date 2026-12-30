@@ -3,12 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
-import { canonicalizeThreadUrl, computeContentHashAsync } from '../src/shared/dedupe.js';
-import { extractNeutralFields } from '../src/shared/extractor.js';
-import { buildSkillRulesFromNames, evaluatePostForUser } from '../src/shared/scorer.js';
-import type { ProfileConfig, RawThreadPost } from '../src/shared/types.js';
+import {
+  buildSkillRulesFromNames,
+  canonicalizeThreadUrl,
+  computeContentHashAsync,
+  evaluatePostForUser,
+  extractNeutralFields,
+  type ProfileConfig,
+  type RawThreadPost,
+} from '@doomscroll/shared';
 
-const MIGRATION_PATH = path.resolve(process.cwd(), 'worker', 'migrations', '0001_init.sql');
+const MIGRATION_PATH = path.resolve(process.cwd(), 'apps', 'worker', 'migrations', '0001_init.sql');
 
 function openTestD1(): DatabaseSync {
   const db = new DatabaseSync(':memory:');

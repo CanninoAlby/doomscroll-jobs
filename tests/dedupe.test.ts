@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { loadConfigs } from '../src/config.js';
-import { isDuplicateJobPost } from '../src/dedupe.js';
-import { extractFields } from '../src/extractor.js';
+import { extractFields, isDuplicateJobPost } from '@doomscroll/shared';
+import { loadTestConfigs } from './helpers.js';
 
-const configs = loadConfigs(path.resolve(process.cwd()));
+const configs = loadTestConfigs(path.resolve(process.cwd()));
 
 describe('Cross-author deduplication & email sanitization', () => {
   it('strips zero-width spaces from extracted email addresses', () => {

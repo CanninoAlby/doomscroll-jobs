@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { extractNeutralFields } from '../src/shared/extractor.js';
-import { detectRoleFamilies, isNonComputerOnlyPost } from '../src/shared/role-families.js';
 import {
   buildSkillRulesFromNames,
   computePerRoleCvFit,
+  detectRoleFamilies,
   evaluatePostForUser,
-} from '../src/shared/scorer.js';
-import { validateByokConfig, validateOnboardingProfile } from '../src/shared/settings-validators.js';
-import type { ProfileConfig, RawThreadPost, ScoringConfig } from '../src/shared/types.js';
+  extractNeutralFields,
+  isNonComputerOnlyPost,
+  validateByokConfig,
+  validateOnboardingProfile,
+  type ProfileConfig,
+  type RawThreadPost,
+  type ScoringConfig,
+} from '@doomscroll/shared';
 
 function makeProfile(overrides: Partial<ProfileConfig>): ProfileConfig {
   return {

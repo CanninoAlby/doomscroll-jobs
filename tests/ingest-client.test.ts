@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { chunkPosts, pushIngestBatches } from '../src/ingest-client.js';
-import type { RawThreadPost } from '../src/types.js';
+import { chunkPosts, pushIngestBatches } from '../apps/scraper/src/ingest-client.js';
+import type { RawThreadPost } from '@doomscroll/shared';
 
 function makePost(i: number): RawThreadPost {
   return {
@@ -60,6 +60,7 @@ describe('Cloud ingest push client', () => {
       );
     };
 
+    const succeededBatches: number[] = [];
     const result = await pushIngestBatches(
       'search',
       Array.from({ length: 30 }, (_, i) => makePost(i)),
@@ -69,6 +70,9 @@ describe('Cloud ingest push client', () => {
         batchSize: 25,
         maxRetries: 2,
         fetchImpl: mockFetch,
+        onBatchSuccess: (idx, batch) => {
+          succeededBatches.push(idx * 100 + batch.length);
+        },
       },
       {
         dataset: 'search',
@@ -87,6 +91,7 @@ describe('Cloud ingest push client', () => {
     assert.equal(calls[0]?.auth, 'Bearer test-token');
     assert.equal(calls[0]?.hasRun, false);
     assert.equal(calls[2]?.hasRun, true);
+    assert.deepEqual(succeededBatches, [25, 105]);
   });
 
   it('rejects missing token or invalid URL without calling fetch', async () => {

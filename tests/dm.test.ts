@@ -1,21 +1,22 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { loadConfigs } from '../src/config.js';
 import {
   detectDraftWarnings,
   detectPostLanguage,
+  evaluatePost,
   extractJobFocusSnippet,
   generateDeterministicDm,
   generateDeterministicEmail,
   pickBestRole,
   validateGeneratedDraft,
-} from '../src/dm.js';
-import { evaluatePost } from '../src/scorer.js';
-import type { DmProfileConfig, LeadRecord } from '../src/types.js';
+  type DmProfileConfig,
+  type LeadRecord,
+} from '@doomscroll/shared';
+import { loadTestConfigs } from './helpers.js';
 
 const root = path.resolve(process.cwd());
-const configs = loadConfigs(root);
+const configs = loadTestConfigs(root);
 
 const mockDmProfile: DmProfileConfig = {
   fullName: 'Test Developer',
