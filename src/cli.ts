@@ -6,8 +6,9 @@ import { writeDigests } from './digest.js';
 import { buildFeedbackReport } from './feedback.js';
 import { leadRecordToRawPost, pushIngestBatches } from './ingest-client.js';
 import { evaluatePost } from './scorer.js';
+import { runAccountsScrape } from './scraper/account-runner.js';
 import { isDmBrowserOpen, probeDmUi } from './scraper/dm-browser.js';
-import { runLoginFlow, runProbeFlow, runScrape } from './scraper/runner.js';
+import { runLoginFlow, runProbeFlow, runScrape, type ScrapeSummary } from './scraper/runner.js';
 import { startDashboardServer } from './server.js';
 import type { DatasetKind, LeadStatus } from './types.js';
 
@@ -21,6 +22,29 @@ function getFlagValue(args: string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);
   if (idx >= 0 && args[idx + 1]) return args[idx + 1];
   return undefined;
+}
+
+function parseDatasets(args: string[]): DatasetKind[] | null {
+  const idx = args.indexOf('--dataset');
+  if (idx < 0) return ['search'];
+  const raw = args[idx + 1];
+  if (!raw || raw.startsWith('--')) {
+    console.error('Missing value for --dataset. Expected search, accounts, or both.');
+    return null;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'search') return ['search'];
+  if (normalized === 'accounts') return ['accounts'];
+  if (normalized === 'both' || normalized === 'all') return ['search', 'accounts'];
+  console.error(`Invalid --dataset value "${raw}". Expected search, accounts, or both.`);
+  return null;
+}
+
+function exitCodeForStatus(status: ScrapeSummary['status']): number {
+  if (status === 'completed') return 0;
+  if (status === 'paused_auth') return 2;
+  if (status === 'paused_challenge') return 3;
+  return 1;
 }
 
 async function main(): Promise<void> {
@@ -50,19 +74,37 @@ async function main(): Promise<void> {
       return;
     }
     case 'scrape': {
+      const datasets = parseDatasets(args);
+      if (!datasets) {
+        process.exitCode = 1;
+        return;
+      }
       if (isDmBrowserOpen()) {
         console.error('[LOCK] DM browser window is open — close it before launching a scrape.');
         process.exitCode = 4;
         return;
       }
+      const headless = hasFlag(args, '--headless') ? true : undefined;
+      const debugDump = hasFlag(args, '--debug-dump');
       const db = new LeadDatabase(paths.dbPath);
       try {
-        const summary = await runScrape(paths, configs, db, {
-          headless: hasFlag(args, '--headless') ? true : undefined,
-          debugDump: hasFlag(args, '--debug-dump'),
-        });
-        if (summary.status !== 'completed') {
-          process.exitCode = summary.status === 'paused_auth' ? 2 : summary.status === 'paused_challenge' ? 3 : 1;
+        let worstExitCode = 0;
+        for (const dataset of datasets) {
+          const summary =
+            dataset === 'accounts'
+              ? await runAccountsScrape(paths, configs, db, { headless })
+              : await runScrape(paths, configs, db, { headless, debugDump });
+          console.log(
+            `[SCRAPE] dataset=${dataset} status=${summary.status} sources=${summary.sourcesScanned} seen=${summary.postsSeen} new=${summary.postsNew} updated=${summary.postsUpdated}`
+          );
+          const code = exitCodeForStatus(summary.status);
+          if (code > worstExitCode) worstExitCode = code;
+          if (summary.status === 'paused_auth' || summary.status === 'paused_challenge') {
+            break;
+          }
+        }
+        if (worstExitCode !== 0) {
+          process.exitCode = worstExitCode;
         }
       } finally {
         db.close();
@@ -70,12 +112,17 @@ async function main(): Promise<void> {
       return;
     }
     case 'scrape:push': {
+      const datasets = parseDatasets(args);
+      if (!datasets) {
+        process.exitCode = 1;
+        return;
+      }
       const ingestUrl = getFlagValue(args, '--url') ?? process.env.CLOUD_INGEST_URL ?? '';
       const token = process.env.CLOUD_INGEST_TOKEN ?? '';
-      const dataset = (getFlagValue(args, '--dataset') === 'accounts' ? 'accounts' : 'search') as DatasetKind;
       const fromDbOnly = hasFlag(args, '--from-db');
+      const headless = hasFlag(args, '--headless') ? true : undefined;
+      const debugDump = hasFlag(args, '--debug-dump');
       const limit = Number(getFlagValue(args, '--limit') ?? 200);
-      const startedAt = new Date().toISOString();
 
       if (!fromDbOnly && isDmBrowserOpen()) {
         console.error('[LOCK] DM browser window is open — close it before running scrape:push.');
@@ -85,45 +132,54 @@ async function main(): Promise<void> {
 
       const db = new LeadDatabase(paths.dbPath);
       try {
-        let scrapeStatus: 'completed' | 'paused_auth' | 'paused_challenge' | 'failed' = 'completed';
-        let sourcesScanned = 0;
-        let errorMessage: string | null = null;
-        if (!fromDbOnly) {
-          const summary = await runScrape(paths, configs, db, {
-            headless: hasFlag(args, '--headless') ? true : undefined,
-            debugDump: hasFlag(args, '--debug-dump'),
-          });
-          sourcesScanned = summary.sourcesScanned;
-          if (summary.status !== 'completed') {
-            scrapeStatus =
-              summary.status === 'paused_auth'
-                ? 'paused_auth'
-                : summary.status === 'paused_challenge'
-                ? 'paused_challenge'
-                : 'failed';
-            errorMessage = summary.errorMessage ?? null;
+        let worstExitCode = 0;
+        for (const dataset of datasets) {
+          const startedAt = new Date().toISOString();
+          let scrapeStatus: 'completed' | 'paused_auth' | 'paused_challenge' | 'failed' = 'completed';
+          let sourcesScanned = 0;
+          let errorMessage: string | null = null;
+          if (!fromDbOnly) {
+            const summary =
+              dataset === 'accounts'
+                ? await runAccountsScrape(paths, configs, db, { headless })
+                : await runScrape(paths, configs, db, { headless, debugDump });
+            sourcesScanned = summary.sourcesScanned;
+            if (summary.status !== 'completed') {
+              scrapeStatus =
+                summary.status === 'paused_auth'
+                  ? 'paused_auth'
+                  : summary.status === 'paused_challenge'
+                  ? 'paused_challenge'
+                  : 'failed';
+              errorMessage = summary.errorMessage ?? null;
+            }
+          }
+
+          const leads = db.listLeads({ dataset, includeExcluded: true, limit: Math.max(1, Math.min(1000, limit)) });
+          const rawPosts = leads.map(leadRecordToRawPost);
+          const result = await pushIngestBatches(
+            dataset,
+            rawPosts,
+            { ingestUrl, token, batchSize: 25 },
+            {
+              dataset,
+              startedAt,
+              finishedAt: new Date().toISOString(),
+              status: scrapeStatus,
+              sourcesScanned,
+              postsSeen: rawPosts.length,
+              errorMessage,
+            }
+          );
+          console.log(`[SCRAPE:PUSH:${dataset.toUpperCase()}]`, JSON.stringify(result, null, 2));
+          const code = exitCodeForStatus(scrapeStatus);
+          if (code > worstExitCode) worstExitCode = code;
+          if (!fromDbOnly && (scrapeStatus === 'paused_auth' || scrapeStatus === 'paused_challenge')) {
+            break;
           }
         }
-
-        const leads = db.listLeads({ dataset, includeExcluded: true, limit: Math.max(1, Math.min(1000, limit)) });
-        const rawPosts = leads.map(leadRecordToRawPost);
-        const result = await pushIngestBatches(
-          dataset,
-          rawPosts,
-          { ingestUrl, token, batchSize: 25 },
-          {
-            dataset,
-            startedAt,
-            finishedAt: new Date().toISOString(),
-            status: scrapeStatus,
-            sourcesScanned,
-            postsSeen: rawPosts.length,
-            errorMessage,
-          }
-        );
-        console.log('[SCRAPE:PUSH]', JSON.stringify(result, null, 2));
-        if (scrapeStatus !== 'completed') {
-          process.exitCode = scrapeStatus === 'paused_auth' ? 2 : scrapeStatus === 'paused_challenge' ? 3 : 1;
+        if (worstExitCode !== 0) {
+          process.exitCode = worstExitCode;
         }
       } finally {
         db.close();
@@ -335,8 +391,10 @@ Commands:
   login                               Open Chromium to log into Threads manually (saves persistent profile)
   probe                               Verify live DOM selectors on first enabled source & dump report
   probe-dm <@handle>                  Inspect live Threads profile DM buttons/composer (never sends)
-  scrape [--headless] [--debug-dump]  Run configured searches/tags, expand 1/N chains, score, digest
-  scrape:push [--from-db] [--dataset] Push scraped posts from local runner/SQLite to CLOUD_INGEST_URL
+  scrape [--dataset search|accounts|both] [--headless] [--debug-dump]
+                                      Run search/tags and/or curated accounts scrape, score, digest
+  scrape:push [--from-db] [--dataset search|accounts|both] [--headless] [--debug-dump]
+                                      Push scraped posts from local runner/SQLite to CLOUD_INGEST_URL
   cloud:create-user --email --name    Provision a cloud user account via ADMIN_API_TOKEN (owner-only)
   seed-fixture                        Seed the 6 pinned eval posts into SQLite to preview dashboard
   rescore                             Re-score all stored leads after editing config/*.json
