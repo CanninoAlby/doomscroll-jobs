@@ -33,11 +33,11 @@ The system SHALL allow an authenticated user to configure an optional OpenAI-com
 - **THEN** the system rejects the save with validation errors and retains the previous working configuration
 
 ### Requirement: Web-native human-in-the-loop outreach
-The system SHALL provide copyable DM and email drafts, direct profile links, and Gmail compose links in cloud mode while hiding local-only browser pre-fill controls and never auto-sending messages.
+The system SHALL provide copyable DM and email drafts, direct profile links, and Gmail compose links as the sole outreach flow in the web app and SHALL never auto-send messages.
 
 #### Scenario: User applies via Easy Apply in cloud mode
-- **WHEN** a user opens Easy Apply on a lead in the hosted web app
-- **THEN** the UI shows 1-click copy for DM and email drafts, an outbound link to the original Threads/Instagram profile or Gmail compose tab, and hides the local headed-browser DM pre-fill action
+- **WHEN** a user opens Easy Apply on a lead in the web app
+- **THEN** the UI shows 1-click copy for DM and email drafts and outbound links to the original Threads/Instagram profile or Gmail compose tab, with no local headed-browser automation controls
 
 #### Scenario: Outreach never auto-sends
 - **WHEN** a user copies a draft or opens a profile or email compose link
