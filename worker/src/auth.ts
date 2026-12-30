@@ -1,8 +1,14 @@
 import { betterAuth } from 'better-auth';
 import type { WorkerEnv } from './env.js';
 
+export function isPublicSignupEnabled(env: WorkerEnv): boolean {
+  return env.ALLOW_PUBLIC_SIGNUP?.trim().toLowerCase() === 'true';
+}
+
 export function createAuth(env: WorkerEnv) {
-  const googleEnabled = Boolean(env.GOOGLE_CLIENT_ID?.trim() && env.GOOGLE_CLIENT_SECRET?.trim());
+  const publicSignup = isPublicSignupEnabled(env);
+  const googleEnabled =
+    publicSignup && Boolean(env.GOOGLE_CLIENT_ID?.trim() && env.GOOGLE_CLIENT_SECRET?.trim());
   const isProd = env.BETTER_AUTH_URL.startsWith('https://');
 
   return betterAuth({
@@ -12,6 +18,7 @@ export function createAuth(env: WorkerEnv) {
     trustedOrigins: [env.BETTER_AUTH_URL],
     emailAndPassword: {
       enabled: true,
+      disableSignUp: !publicSignup,
       minPasswordLength: 8,
     },
     ...(googleEnabled

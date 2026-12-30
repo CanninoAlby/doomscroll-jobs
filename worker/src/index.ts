@@ -25,9 +25,10 @@ import type {
   ScoringConfig,
   WorkMode,
 } from '../../src/shared/types.js';
+import { hashPassword } from 'better-auth/crypto';
 import { generateCloudDraftWithAi, getAiUsage, parseCvWithAi } from './ai.js';
-import { createAuth, getSessionUser, verifyTurnstileToken } from './auth.js';
-import { encryptSecret } from './crypto.js';
+import { createAuth, getSessionUser, isPublicSignupEnabled, verifyTurnstileToken } from './auth.js';
+import { constantTimeEquals, encryptSecret } from './crypto.js';
 import { MAX_CV_BYTES, MAX_CV_TEXT_CHARS, RESCORE_BATCH_SIZE, type WorkerEnv } from './env.js';
 import { handleIngestRequest } from './ingest.js';
 import {
@@ -245,6 +246,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
 
   // Public metadata endpoint
   if (pathname === '/api/meta' && method === 'GET') {
+    const publicSignup = isPublicSignupEnabled(env);
     const lastRun = await env.DB.prepare(
       'SELECT finished_at FROM ingest_runs ORDER BY id DESC LIMIT 1'
     ).first<{ finished_at: string | null }>();
@@ -256,8 +258,9 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         dmBrowserPrefill: false,
         localScrapeControl: false,
         byokAi: true,
-        googleOAuth: Boolean(env.GOOGLE_CLIENT_ID?.trim() && env.GOOGLE_CLIENT_SECRET?.trim()),
+        googleOAuth: publicSignup && Boolean(env.GOOGLE_CLIENT_ID?.trim() && env.GOOGLE_CLIENT_SECRET?.trim()),
         turnstile: Boolean(env.TURNSTILE_SITE_KEY?.trim() && env.TURNSTILE_SECRET_KEY?.trim()),
+        publicSignup,
       },
       turnstileSiteKey: env.TURNSTILE_SITE_KEY?.trim() || null,
       lastIngestAt: lastRun?.finished_at ?? null,
@@ -270,8 +273,68 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     return handleIngestRequest(request, env);
   }
 
-  // Better Auth endpoints + server-side Turnstile verification on public email signup/login
+  // Owner-only user provisioning endpoint (protected by separate ADMIN_API_TOKEN)
+  if (pathname === '/api/admin/users' && method === 'POST') {
+    const expectedAdminToken = env.ADMIN_API_TOKEN?.trim();
+    if (!expectedAdminToken) {
+      return json({ ok: false, error: 'ADMIN_API_TOKEN is not configured on this Worker.' }, 503);
+    }
+    const authHeader = request.headers.get('Authorization') ?? '';
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!bearer || !(await constantTimeEquals(bearer, expectedAdminToken))) {
+      return json({ ok: false, error: 'Unauthorized admin token.' }, 401);
+    }
+
+    const body = (await request.json().catch(() => null)) as {
+      email?: string;
+      password?: string;
+      name?: string;
+    } | null;
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const password = typeof body?.password === 'string' ? body.password : '';
+    const name = typeof body?.name === 'string' && body.name.trim() ? body.name.trim() : email.split('@')[0] ?? 'User';
+
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return json({ ok: false, error: 'A valid email address is required.' }, 400);
+    }
+    if (password.length < 8) {
+      return json({ ok: false, error: 'Password must be at least 8 characters.' }, 400);
+    }
+
+    const existing = await env.DB.prepare('SELECT id FROM "user" WHERE lower("email") = ?')
+      .bind(email)
+      .first<{ id: string }>();
+    if (existing) {
+      return json({ ok: false, error: 'A user with this email already exists.' }, 409);
+    }
+
+    const userId = crypto.randomUUID();
+    const accountId = crypto.randomUUID();
+    const passwordHash = await hashPassword(password);
+    const nowMs = Date.now();
+
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO "user" ("id", "name", "email", "emailVerified", "image", "createdAt", "updatedAt")
+         VALUES (?, ?, ?, 1, NULL, ?, ?)`
+      ).bind(userId, name.slice(0, 120), email, nowMs, nowMs),
+      env.DB.prepare(
+        `INSERT INTO "account" ("id", "accountId", "providerId", "userId", "password", "createdAt", "updatedAt")
+         VALUES (?, ?, 'credential', ?, ?, ?, ?)`
+      ).bind(accountId, userId, userId, passwordHash, nowMs, nowMs),
+    ]);
+
+    return json({ ok: true, user: { id: userId, email, name: name.slice(0, 120) } }, 201);
+  }
+
+  // Better Auth endpoints + public signup gate + Turnstile check on public email login/signup
   if (pathname.startsWith('/api/auth/')) {
+    if (method === 'POST' && pathname === '/api/auth/sign-up/email' && !isPublicSignupEnabled(env)) {
+      return json(
+        { ok: false, message: 'Public registration is disabled. Contact the owner for an account.' },
+        403
+      );
+    }
     const needsTurnstile =
       method === 'POST' &&
       (pathname === '/api/auth/sign-up/email' || pathname === '/api/auth/sign-in/email');

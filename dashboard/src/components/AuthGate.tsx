@@ -4,6 +4,7 @@ import { signInEmail, signInGoogle, signUpEmail } from '../api.ts';
 
 interface AuthGateProps {
   googleOAuthEnabled: boolean;
+  publicSignupEnabled?: boolean;
   turnstileSiteKey: string | null;
   onAuthenticated: () => Promise<void>;
 }
@@ -20,10 +21,12 @@ declare global {
 
 export function AuthGate({
   googleOAuthEnabled,
+  publicSignupEnabled = false,
   turnstileSiteKey,
   onAuthenticated,
 }: AuthGateProps) {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
+  const effectiveMode = publicSignupEnabled ? mode : 'login';
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -93,7 +96,7 @@ export function AuthGate({
     }
     setBusy(true);
     try {
-      if (mode === 'signup') {
+      if (effectiveMode === 'signup') {
         await signUpEmail({
           name: name.trim(),
           email: email.trim(),
@@ -142,42 +145,46 @@ export function AuthGate({
             DoomScroll Jobs
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Sign in to get a personalized hiring feed for computer-based roles, matched from your CV.
+            {publicSignupEnabled
+              ? 'Sign in to get a personalized hiring feed for computer-based roles, matched from your CV.'
+              : 'Sign in with the email and password provided by the owner.'}
           </p>
         </div>
 
-        <div className="flex rounded-md border border-slate-800 bg-slate-950 p-1 mb-5" role="tablist">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'login'}
-            onClick={() => {
-              setMode('login');
-              setError(null);
-            }}
-            className={`flex-1 py-1.5 text-sm font-medium rounded transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              mode === 'login' ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Sign in
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === 'signup'}
-            onClick={() => {
-              setMode('signup');
-              setError(null);
-            }}
-            className={`flex-1 py-1.5 text-sm font-medium rounded transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
-              mode === 'signup' ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            Create account
-          </button>
-        </div>
+        {publicSignupEnabled && (
+          <div className="flex rounded-md border border-slate-800 bg-slate-950 p-1 mb-5" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveMode === 'login'}
+              onClick={() => {
+                setMode('login');
+                setError(null);
+              }}
+              className={`flex-1 py-1.5 text-sm font-medium rounded transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                effectiveMode === 'login' ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveMode === 'signup'}
+              onClick={() => {
+                setMode('signup');
+                setError(null);
+              }}
+              className={`flex-1 py-1.5 text-sm font-medium rounded transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                effectiveMode === 'signup' ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Create account
+            </button>
+          </div>
+        )}
 
-        {googleOAuthEnabled && (
+        {publicSignupEnabled && googleOAuthEnabled && (
           <>
             <button
               type="button"
@@ -197,7 +204,7 @@ export function AuthGate({
         )}
 
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3.5">
-          {mode === 'signup' && (
+          {effectiveMode === 'signup' && (
             <label className="block">
               <span className="text-xs font-medium text-slate-300">Full name</span>
               <div className="mt-1 relative">
@@ -238,10 +245,10 @@ export function AuthGate({
                 type="password"
                 required
                 minLength={8}
-                autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                autoComplete={effectiveMode === 'signup' ? 'new-password' : 'current-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder={mode === 'signup' ? 'Minimum 8 characters' : 'Enter password'}
+                placeholder={effectiveMode === 'signup' ? 'Minimum 8 characters' : 'Enter password'}
                 className="w-full rounded-md border border-slate-700 bg-slate-950 pl-9 pr-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus-visible:outline-2 focus-visible:outline-sky-400"
               />
             </div>
@@ -269,9 +276,14 @@ export function AuthGate({
             className="w-full flex items-center justify-center gap-2 rounded-md bg-sky-600 hover:bg-sky-500 px-3 py-2 text-sm font-medium text-white transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-sky-400"
           >
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
-            {mode === 'signup' ? 'Create account & continue' : 'Sign in'}
+            {effectiveMode === 'signup' ? 'Create account & continue' : 'Sign in'}
           </button>
         </form>
+        {!publicSignupEnabled && (
+          <p className="mt-4 text-center text-xs text-slate-500">
+            Accounts are invite-only and registered by the owner.
+          </p>
+        )}
       </div>
     </div>
   );

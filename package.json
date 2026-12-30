@@ -15,6 +15,7 @@
     "probe-dm": "node dist/src/cli.js probe-dm",
     "scrape": "node dist/src/cli.js scrape",
     "scrape:push": "node dist/src/cli.js scrape:push",
+    "cloud:create-user": "node dist/src/cli.js cloud:create-user",
     "rescore": "node dist/src/cli.js rescore",
     "dedupe": "node dist/src/cli.js dedupe",
     "list": "node dist/src/cli.js list",

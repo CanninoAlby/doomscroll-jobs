@@ -546,6 +546,7 @@ export interface AppRuntimeInfo {
     byokAi: boolean;
     googleOAuth: boolean;
     turnstile: boolean;
+    publicSignup?: boolean;
   };
   turnstileSiteKey?: string | null;
   lastIngestAt?: string | null;

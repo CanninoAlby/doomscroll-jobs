@@ -716,6 +716,7 @@ export default function App() {
     return (
       <AuthGate
         googleOAuthEnabled={runtimeMeta.features.googleOAuth}
+        publicSignupEnabled={Boolean(runtimeMeta.features.publicSignup)}
         turnstileSiteKey={runtimeMeta.turnstileSiteKey ?? null}
         onAuthenticated={loadMe}
       />

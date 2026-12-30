@@ -10,6 +10,8 @@ export interface WorkerEnv {
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
   INGEST_API_TOKEN?: string;
+  ADMIN_API_TOKEN?: string;
+  ALLOW_PUBLIC_SIGNUP?: string;
   BYOK_ENCRYPTION_KEY?: string;
   WORKERS_AI_MODEL?: string;
 }

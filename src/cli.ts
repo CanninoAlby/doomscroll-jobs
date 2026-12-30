@@ -275,6 +275,46 @@ async function main(): Promise<void> {
       }
       return;
     }
+    case 'cloud:create-user': {
+      const baseUrl = (getFlagValue(args, '--url') ?? process.env.CLOUD_ADMIN_URL ?? '').trim().replace(/\/+$/, '');
+      const token = (process.env.CLOUD_ADMIN_TOKEN ?? '').trim();
+      const email = (getFlagValue(args, '--email') ?? '').trim().toLowerCase();
+      const name = (getFlagValue(args, '--name') ?? '').trim();
+      const password = getFlagValue(args, '--password') ?? process.env.NEW_USER_PASSWORD ?? '';
+
+      if (!/^https?:\/\/\S+$/i.test(baseUrl)) {
+        console.error('Missing or invalid CLOUD_ADMIN_URL in .env (or pass --url https://...).');
+        process.exitCode = 1;
+        return;
+      }
+      if (!token) {
+        console.error('Missing CLOUD_ADMIN_TOKEN in .env.');
+        process.exitCode = 1;
+        return;
+      }
+      if (!email || !password || password.length < 8) {
+        console.error('Usage: npm run cloud:create-user -- --email <email> --name "<name>" --password "<min 8 chars>"');
+        process.exitCode = 1;
+        return;
+      }
+
+      const res = await fetch(`${baseUrl}/api/admin/users`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ email, name: name || email.split('@')[0], password }),
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        console.error(`[CLOUD:CREATE-USER] Failed HTTP ${res.status}: ${text}`);
+        process.exitCode = 1;
+        return;
+      }
+      console.log('[CLOUD:CREATE-USER]', text);
+      return;
+    }
     case 'serve': {
       const db = new LeadDatabase(paths.dbPath);
       const port = Number(getFlagValue(args, '--port') ?? process.env.DASHBOARD_PORT ?? 4173);
@@ -297,6 +337,7 @@ Commands:
   probe-dm <@handle>                  Inspect live Threads profile DM buttons/composer (never sends)
   scrape [--headless] [--debug-dump]  Run configured searches/tags, expand 1/N chains, score, digest
   scrape:push [--from-db] [--dataset] Push scraped posts from local runner/SQLite to CLOUD_INGEST_URL
+  cloud:create-user --email --name    Provision a cloud user account via ADMIN_API_TOKEN (owner-only)
   seed-fixture                        Seed the 6 pinned eval posts into SQLite to preview dashboard
   rescore                             Re-score all stored leads after editing config/*.json
   dedupe                              Deduplicate existing same- & cross-author reposts in SQLite
