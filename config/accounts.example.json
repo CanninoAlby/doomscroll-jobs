@@ -12,10 +12,11 @@
     "maxCandidatesPerRun": 25,
     "queries": [
       "loker",
+      "loker remote",
       "loker IT",
       "hiring",
       "lowongan kerja",
-      "info loker tech"
+      "info loker digital"
     ],
     "hiringBioKeywords": [
       "hiring",

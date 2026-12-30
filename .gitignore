@@ -16,3 +16,14 @@ GEMINI.md
 *.sqlite-wal
 *.sqlite-shm
 *.log
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.cf/
+.wrangler/
+.cloudflare/
+worker/node_modules/
+worker/.cf/
+worker/.wrangler/
+worker/.cloudflare/
+worker/dist/

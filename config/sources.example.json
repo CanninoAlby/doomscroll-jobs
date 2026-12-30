@@ -20,7 +20,26 @@
       "label": "Hiring Remote Developer",
       "query": "hiring remote developer",
       "useAfterDate": true,
-      "enabled": true
+      "enabled": true,
+      "roleFamilies": ["engineering", "data", "qa"]
+    },
+    {
+      "id": "search-loker-digital-remote",
+      "type": "search",
+      "label": "Loker Digital / Remote",
+      "query": "loker remote wfh",
+      "useAfterDate": true,
+      "enabled": true,
+      "roleFamilies": ["design", "marketing", "content", "admin_ops", "support"]
+    },
+    {
+      "id": "search-loker-finance-hr",
+      "type": "search",
+      "label": "Loker Finance / HR / Admin",
+      "query": "loker finance accounting hr admin",
+      "useAfterDate": true,
+      "enabled": true,
+      "roleFamilies": ["finance", "hr", "admin_ops"]
     },
     {
       "id": "tag-hiring",

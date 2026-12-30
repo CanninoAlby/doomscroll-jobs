@@ -4,11 +4,12 @@ import { ensureDirs, getAppPaths, loadConfigs, loadEnvFile } from './config.js';
 import { LeadDatabase } from './db.js';
 import { writeDigests } from './digest.js';
 import { buildFeedbackReport } from './feedback.js';
+import { leadRecordToRawPost, pushIngestBatches } from './ingest-client.js';
 import { evaluatePost } from './scorer.js';
-import { probeDmUi } from './scraper/dm-browser.js';
+import { isDmBrowserOpen, probeDmUi } from './scraper/dm-browser.js';
 import { runLoginFlow, runProbeFlow, runScrape } from './scraper/runner.js';
 import { startDashboardServer } from './server.js';
-import type { LeadStatus } from './types.js';
+import type { DatasetKind, LeadStatus } from './types.js';
 
 loadEnvFile();
 
@@ -49,6 +50,11 @@ async function main(): Promise<void> {
       return;
     }
     case 'scrape': {
+      if (isDmBrowserOpen()) {
+        console.error('[LOCK] DM browser window is open — close it before launching a scrape.');
+        process.exitCode = 4;
+        return;
+      }
       const db = new LeadDatabase(paths.dbPath);
       try {
         const summary = await runScrape(paths, configs, db, {
@@ -57,6 +63,67 @@ async function main(): Promise<void> {
         });
         if (summary.status !== 'completed') {
           process.exitCode = summary.status === 'paused_auth' ? 2 : summary.status === 'paused_challenge' ? 3 : 1;
+        }
+      } finally {
+        db.close();
+      }
+      return;
+    }
+    case 'scrape:push': {
+      const ingestUrl = getFlagValue(args, '--url') ?? process.env.CLOUD_INGEST_URL ?? '';
+      const token = process.env.CLOUD_INGEST_TOKEN ?? '';
+      const dataset = (getFlagValue(args, '--dataset') === 'accounts' ? 'accounts' : 'search') as DatasetKind;
+      const fromDbOnly = hasFlag(args, '--from-db');
+      const limit = Number(getFlagValue(args, '--limit') ?? 200);
+      const startedAt = new Date().toISOString();
+
+      if (!fromDbOnly && isDmBrowserOpen()) {
+        console.error('[LOCK] DM browser window is open — close it before running scrape:push.');
+        process.exitCode = 4;
+        return;
+      }
+
+      const db = new LeadDatabase(paths.dbPath);
+      try {
+        let scrapeStatus: 'completed' | 'paused_auth' | 'paused_challenge' | 'failed' = 'completed';
+        let sourcesScanned = 0;
+        let errorMessage: string | null = null;
+        if (!fromDbOnly) {
+          const summary = await runScrape(paths, configs, db, {
+            headless: hasFlag(args, '--headless') ? true : undefined,
+            debugDump: hasFlag(args, '--debug-dump'),
+          });
+          sourcesScanned = summary.sourcesScanned;
+          if (summary.status !== 'completed') {
+            scrapeStatus =
+              summary.status === 'paused_auth'
+                ? 'paused_auth'
+                : summary.status === 'paused_challenge'
+                ? 'paused_challenge'
+                : 'failed';
+            errorMessage = summary.errorMessage ?? null;
+          }
+        }
+
+        const leads = db.listLeads({ dataset, includeExcluded: true, limit: Math.max(1, Math.min(1000, limit)) });
+        const rawPosts = leads.map(leadRecordToRawPost);
+        const result = await pushIngestBatches(
+          dataset,
+          rawPosts,
+          { ingestUrl, token, batchSize: 25 },
+          {
+            dataset,
+            startedAt,
+            finishedAt: new Date().toISOString(),
+            status: scrapeStatus,
+            sourcesScanned,
+            postsSeen: rawPosts.length,
+            errorMessage,
+          }
+        );
+        console.log('[SCRAPE:PUSH]', JSON.stringify(result, null, 2));
+        if (scrapeStatus !== 'completed') {
+          process.exitCode = scrapeStatus === 'paused_auth' ? 2 : scrapeStatus === 'paused_challenge' ? 3 : 1;
         }
       } finally {
         db.close();
@@ -229,6 +296,7 @@ Commands:
   probe                               Verify live DOM selectors on first enabled source & dump report
   probe-dm <@handle>                  Inspect live Threads profile DM buttons/composer (never sends)
   scrape [--headless] [--debug-dump]  Run configured searches/tags, expand 1/N chains, score, digest
+  scrape:push [--from-db] [--dataset] Push scraped posts from local runner/SQLite to CLOUD_INGEST_URL
   seed-fixture                        Seed the 6 pinned eval posts into SQLite to preview dashboard
   rescore                             Re-score all stored leads after editing config/*.json
   dedupe                              Deduplicate existing same- & cross-author reposts in SQLite

@@ -3,6 +3,20 @@ export type DatasetKind = 'search' | 'accounts';
 export type WorkMode = 'Remote' | 'Hybrid' | 'WFO' | 'Unknown';
 export type DmLanguage = 'id' | 'en';
 export type ScrapeJobMode = 'search' | 'accounts' | 'discover_accounts';
+export type RoleFamily =
+  | 'engineering'
+  | 'data'
+  | 'design'
+  | 'product'
+  | 'qa'
+  | 'marketing'
+  | 'content'
+  | 'finance'
+  | 'admin_ops'
+  | 'hr'
+  | 'sales_bd'
+  | 'support';
+export type SeniorityLevel = 'intern' | 'entry' | 'mid' | 'senior' | 'lead' | 'any';
 
 export interface CuratedAccountEntry {
   handle: string;
@@ -73,6 +87,7 @@ export interface PerRoleCvFitItem {
   role: string;
   score: number;
   isTech: boolean;
+  roleFamily?: RoleFamily | null;
   skills: string[];
   workMode: string | null;
   experience: string | null;
@@ -92,6 +107,7 @@ export interface LeadRecord {
   mediaUrls: string[];
   sourceIds: string[];
   roles: string[];
+  roleFamilies?: RoleFamily[];
   location: string;
   locationTier: string;
   workMode: WorkMode;
@@ -314,6 +330,7 @@ export interface SourceConfig {
   tagId?: string;
   useAfterDate?: boolean;
   enabled: boolean;
+  roleFamilies?: RoleFamily[];
 }
 
 export interface SourcesFileConfig {
@@ -383,6 +400,7 @@ export interface RoleRule {
   category: 'dev' | 'eng' | 'non-dev';
   priority: 'boost' | 'normal' | 'penalty';
   patterns: string[];
+  roleFamily?: RoleFamily;
 }
 
 export interface ExclusionRule {
@@ -516,4 +534,113 @@ export interface ProfileSummaryResponse {
   coreSkills: string[];
   secondarySkills: string[];
   thresholds: ScoringConfig['thresholds'];
+}
+
+export interface AppRuntimeInfo {
+  mode: 'local' | 'cloud';
+  features: {
+    auth: boolean;
+    onboarding: boolean;
+    dmBrowserPrefill: boolean;
+    localScrapeControl: boolean;
+    byokAi: boolean;
+    googleOAuth: boolean;
+    turnstile: boolean;
+  };
+  turnstileSiteKey?: string | null;
+  lastIngestAt?: string | null;
+}
+
+export interface UserSessionInfo {
+  id: string;
+  email: string;
+  name: string;
+  onboardingCompleted: boolean;
+  profileVersion: number;
+}
+
+export interface CvMetadata {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+  hasExtractedText: boolean;
+}
+
+export interface ParsedCvDraft {
+  fullName: string;
+  email: string;
+  headline: string;
+  linkedinUrl: string;
+  githubUrl: string;
+  portfolioUrl: string;
+  homeCity: string;
+  experienceYears: number;
+  experienceSummary: string;
+  educationDegree: string;
+  educationStatus: string;
+  educationGpa: number;
+  englishLevel: string;
+  indonesianLevel: string;
+  roleFamilies: RoleFamily[];
+  targetRoles: string[];
+  coreSkills: string[];
+  secondarySkills: string[];
+  cvFactSheet: string;
+  usedAi: boolean;
+  fallbackReason?: string | null;
+}
+
+export interface OnboardingProfilePayload {
+  roleFamilies: RoleFamily[];
+  targetRoles: string[];
+  preferredWorkModes: WorkMode[];
+  seniority: SeniorityLevel;
+  defaultLanguage: DraftDefaultLanguage;
+  homeCity: string;
+  preferredCities: string[];
+  domesticCities: string[];
+  experienceYears: number;
+  experienceSummary: string;
+  educationDegree: string;
+  educationStatus: string;
+  educationGpa: number;
+  educationGpaScale: number;
+  indonesianLevel: string;
+  englishLevel: string;
+  coreSkills: string[];
+  secondarySkills: string[];
+  fullName: string;
+  email: string;
+  headline: string;
+  linkedinUrl: string;
+  githubUrl: string;
+  portfolioUrl: string;
+  cvUrl: string;
+  cvFactSheet: string;
+  customToneNotes?: string;
+}
+
+export interface AiUsageSummary {
+  dateUtc: string;
+  cvParseUsed: number;
+  cvParseLimit: number;
+  draftLlmUsed: number;
+  draftLlmLimit: number;
+}
+
+export interface ByokSettingsView {
+  byokEnabled: boolean;
+  byokApiUrl: string;
+  byokModel: string;
+  hasApiKey: boolean;
+  autoLlmDraft: boolean;
+}
+
+export interface RescoreBatchResponse {
+  ok: boolean;
+  scored: number;
+  remaining: number;
+  profileVersion: number;
 }

@@ -22,8 +22,10 @@ import {
   bulkRestoreLeads,
   fetchFeedback,
   fetchLeads,
+  fetchMe,
   fetchProfileSummary,
   fetchRuns,
+  fetchRuntimeMeta,
   fetchStats,
   fetchTracker,
   markLeadOpened,
@@ -31,19 +33,26 @@ import {
   triggerDigest,
   triggerFixLogin,
   triggerRescore,
+  triggerRescoreBatch,
   updateLead,
 } from './api.ts';
+import { AuthGate } from './components/AuthGate.tsx';
 import { AutoDismissModal } from './components/AutoDismissModal.tsx';
+import { CloudSettingsView } from './components/CloudSettingsView.tsx';
 import { LeadDrawer } from './components/LeadDrawer.tsx';
 import { LeadFeed } from './components/LeadFeed.tsx';
 import { LeadTable } from './components/LeadTable.tsx';
+import { OnboardingWizard } from './components/OnboardingWizard.tsx';
 import { ScrapeModal } from './components/ScrapeModal.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { Sparkline } from './components/Sparkline.tsx';
 import { TrackerView } from './components/TrackerView.tsx';
 import type {
+  AiUsageSummary,
+  AppRuntimeInfo,
   ClassifySnapshot,
+  CvMetadata,
   DatasetKind,
   FeedbackReport,
   LeadFilters,
@@ -53,6 +62,7 @@ import type {
   RunRecord,
   ScrapeSnapshot,
   StatsResponse,
+  UserSessionInfo,
 } from './types.ts';
 
 const UI_STATE_KEY = 'thread-scrapper:ui-state:v1';
@@ -191,6 +201,47 @@ export default function App() {
   const prevLockOwnerRef = useRef<ScrapeSnapshot['lockOwner']>('idle');
   const refreshRef = useRef<() => Promise<void>>(async () => {});
 
+  const [runtimeMeta, setRuntimeMeta] = useState<AppRuntimeInfo | null>(null);
+  const [authUser, setAuthUser] = useState<UserSessionInfo | null>(null);
+  const [authCv, setAuthCv] = useState<CvMetadata | null>(null);
+  const [authAiUsage, setAuthAiUsage] = useState<AiUsageSummary | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [cloudRescoring, setCloudRescoring] = useState<{ scored: number; remaining: number } | null>(null);
+
+  const isCloudMode = runtimeMeta?.mode === 'cloud';
+  const appReady =
+    runtimeMeta !== null &&
+    (!isCloudMode || (authUser !== null && authUser.onboardingCompleted));
+
+  const loadMe = useCallback(async () => {
+    try {
+      const me = await fetchMe();
+      setAuthUser(me.user);
+      setAuthCv(me.cv);
+      setAuthAiUsage(me.aiUsage);
+    } catch {
+      setAuthUser(null);
+      setAuthCv(null);
+      setAuthAiUsage(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const meta = await fetchRuntimeMeta();
+      if (!active) return;
+      setRuntimeMeta(meta);
+      if (meta.mode === 'cloud') {
+        await loadMe();
+      }
+      if (active) setAuthLoading(false);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [loadMe]);
+
   const showToast = (msg: string, action?: { label: string; onAction: () => void }) => {
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -266,19 +317,20 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!appReady) return;
     void refreshProfileSummary();
-  }, [refreshProfileSummary]);
+  }, [appReady, refreshProfileSummary]);
 
   useEffect(() => {
+    if (!appReady) return;
     refreshRef.current = activeView === 'tracker' ? refreshTracker : refresh;
     void refresh();
-  }, [refresh, activeView, refreshTracker]);
+  }, [appReady, refresh, activeView, refreshTracker]);
 
   useEffect(() => {
-    if (activeView === 'tracker') {
-      void refreshTracker();
-    }
-  }, [activeView, refreshTracker]);
+    if (!appReady || activeView !== 'tracker') return;
+    void refreshTracker();
+  }, [appReady, activeView, refreshTracker]);
 
   useEffect(() => {
     try {
@@ -298,6 +350,7 @@ export default function App() {
   }, [filters, sidebarCollapsed, selectedLead?.id, browseMode]);
 
   useEffect(() => {
+    if (!appReady || isCloudMode) return;
     const es = new EventSource('/api/scrape/stream');
     es.onmessage = (event) => {
       try {
@@ -333,7 +386,7 @@ export default function App() {
       es.close();
       clsEs.close();
     };
-  }, []);
+  }, [appReady, isCloudMode]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -531,8 +584,41 @@ export default function App() {
     setBrowseMode(mode);
   };
 
+  const runCloudRescoreLoop = useCallback(async (maxBatches = 12): Promise<number> => {
+    let total = 0;
+    try {
+      for (let i = 0; i < maxBatches; i++) {
+        const res = await triggerRescoreBatch(25);
+        total += res.scored;
+        if (res.scored > 0 || res.remaining > 0) {
+          setCloudRescoring({ scored: total, remaining: res.remaining });
+        }
+        if (res.remaining === 0 || res.scored === 0) break;
+      }
+    } finally {
+      setCloudRescoring(null);
+    }
+    return total;
+  }, []);
+
+  useEffect(() => {
+    if (!appReady || !isCloudMode) return;
+    void (async () => {
+      const scored = await runCloudRescoreLoop(3);
+      if (scored > 0) {
+        await refresh();
+      }
+    })();
+  }, [appReady, isCloudMode, runCloudRescoreLoop, refresh]);
+
   const handleRescore = async () => {
     try {
+      if (isCloudMode) {
+        const scored = await runCloudRescoreLoop(12);
+        showToast(scored > 0 ? `Scored ${scored} leads` : 'All leads already up to date.');
+        await refresh();
+        return;
+      }
       const res = await triggerRescore(filters.dataset);
       showToast(`Rescored ${res.rescored} leads`);
       await refresh();
@@ -543,6 +629,12 @@ export default function App() {
 
   const handleRescoreAll = async () => {
     try {
+      if (isCloudMode) {
+        const scored = await runCloudRescoreLoop(12);
+        showToast(`Rescored ${scored} leads`);
+        await refresh();
+        return;
+      }
       const res = await triggerRescore();
       showToast(`Rescored ${res.rescored} leads across all datasets`);
       await refresh();
@@ -611,6 +703,39 @@ export default function App() {
   const highlightRunId =
     filters.runId !== 'all' ? Number(filters.runId) : stats?.latestCompletedRunId ?? null;
 
+  if (authLoading || runtimeMeta === null) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-slate-950 text-slate-300 text-sm gap-2">
+        <Loader2 className="w-4 h-4 animate-spin text-sky-400" />
+        Loading DoomScroll Jobs...
+      </div>
+    );
+  }
+
+  if (isCloudMode && !authUser) {
+    return (
+      <AuthGate
+        googleOAuthEnabled={runtimeMeta.features.googleOAuth}
+        turnstileSiteKey={runtimeMeta.turnstileSiteKey ?? null}
+        onAuthenticated={loadMe}
+      />
+    );
+  }
+
+  if (isCloudMode && authUser && !authUser.onboardingCompleted) {
+    return (
+      <OnboardingWizard
+        userEmail={authUser.email}
+        userName={authUser.name}
+        onComplete={async () => {
+          await loadMe();
+          await refreshProfileSummary();
+          await refresh();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="h-screen w-screen flex flex-col bg-slate-950 text-slate-100 overflow-hidden">
       {/* Top Bar */}
@@ -619,6 +744,14 @@ export default function App() {
           <div className="flex items-center gap-2">
             <GalleryVerticalEnd className="w-4 h-4 text-sky-400" />
             <span className="font-semibold text-sm tracking-tight">DoomScroll Jobs</span>
+            {isCloudMode && runtimeMeta.lastIngestAt && (
+              <span
+                title={`Shared job pool last updated ${runtimeMeta.lastIngestAt}`}
+                className="hidden lg:inline-block text-[10px] text-slate-400 border border-slate-800 bg-slate-950 px-1.5 py-0.5 rounded"
+              >
+                Pool {new Date(runtimeMeta.lastIngestAt).toLocaleDateString()}
+              </span>
+            )}
           </div>
           <div className="flex items-center rounded border border-slate-700 bg-slate-950 p-0.5 text-xs">
             <button
@@ -667,75 +800,83 @@ export default function App() {
         </div>
 
         <div className="flex items-center gap-2 text-xs">
-          <button
-            onClick={() => setScrapeOpen(true)}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded font-medium cursor-pointer ${
-              isScraping
-                ? 'bg-emerald-600/20 border border-emerald-500/40 text-emerald-300'
-                : filters.dataset === 'accounts'
-                ? 'bg-violet-600 text-white hover:bg-violet-500'
-                : 'bg-emerald-600 text-white hover:bg-emerald-500'
-            }`}
-          >
-            {isScraping ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                {scrapeSnap.mode === 'discover_accounts'
-                  ? scrapeSnap.phase === 'expanding'
-                    ? `Finding ${scrapeSnap.expandIndex}/${scrapeSnap.expandTotal}`
-                    : `Search ${scrapeSnap.sourceIndex}/${scrapeSnap.sourceTotal}`
-                  : scrapeSnap.phase === 'expanding'
-                  ? `Expand ${scrapeSnap.expandIndex}/${scrapeSnap.expandTotal}`
-                  : scrapeSnap.phase === 'saving'
-                  ? 'Saving...'
-                  : scrapeSnap.mode === 'accounts'
-                  ? `Posts ${scrapeSnap.sourceIndex}/${scrapeSnap.sourceTotal}`
-                  : `Scrape ${scrapeSnap.sourceIndex}/${scrapeSnap.sourceTotal}`}
-              </>
-            ) : (
-              <>
-                <Play className="w-3.5 h-3.5 fill-current" />{' '}
-                {filters.dataset === 'accounts' ? 'Fetch Job Posts' : 'Run Scrape'}
-              </>
-            )}
-          </button>
-          <button
-            onClick={openFeedback}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 cursor-pointer"
-          >
-            <BarChart3 className="w-3.5 h-3.5" /> Weight Suggestions
-          </button>
-          <button
-            onClick={() => void handleClassify()}
-            disabled={classifying}
-            title="Use batched local OpenCode LLM to fill missing roles, company, and summary (never hides or deletes rows)"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20 disabled:opacity-50 cursor-pointer"
-          >
-            {classifying ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5" />
-            )}
-            {classifying && classifySnap ? (
-              <span className="tabular-nums">
-                {classifySnap.processed}/{classifySnap.totalCandidates}
-              </span>
-            ) : (
-              'Classify LLM'
-            )}
-          </button>
+          {!isCloudMode && (
+            <>
+              <button
+                onClick={() => setScrapeOpen(true)}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded font-medium cursor-pointer ${
+                  isScraping
+                    ? 'bg-emerald-600/20 border border-emerald-500/40 text-emerald-300'
+                    : filters.dataset === 'accounts'
+                    ? 'bg-violet-600 text-white hover:bg-violet-500'
+                    : 'bg-emerald-600 text-white hover:bg-emerald-500'
+                }`}
+              >
+                {isScraping ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    {scrapeSnap.mode === 'discover_accounts'
+                      ? scrapeSnap.phase === 'expanding'
+                        ? `Finding ${scrapeSnap.expandIndex}/${scrapeSnap.expandTotal}`
+                        : `Search ${scrapeSnap.sourceIndex}/${scrapeSnap.sourceTotal}`
+                      : scrapeSnap.phase === 'expanding'
+                      ? `Expand ${scrapeSnap.expandIndex}/${scrapeSnap.expandTotal}`
+                      : scrapeSnap.phase === 'saving'
+                      ? 'Saving...'
+                      : scrapeSnap.mode === 'accounts'
+                      ? `Posts ${scrapeSnap.sourceIndex}/${scrapeSnap.sourceTotal}`
+                      : `Scrape ${scrapeSnap.sourceIndex}/${scrapeSnap.sourceTotal}`}
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5 fill-current" />{' '}
+                    {filters.dataset === 'accounts' ? 'Fetch Job Posts' : 'Run Scrape'}
+                  </>
+                )}
+              </button>
+              <button
+                onClick={openFeedback}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 cursor-pointer"
+              >
+                <BarChart3 className="w-3.5 h-3.5" /> Weight Suggestions
+              </button>
+              <button
+                onClick={() => void handleClassify()}
+                disabled={classifying}
+                title="Use batched local OpenCode LLM to fill missing roles, company, and summary (never hides or deletes rows)"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20 disabled:opacity-50 cursor-pointer"
+              >
+                {classifying ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                {classifying && classifySnap ? (
+                  <span className="tabular-nums">
+                    {classifySnap.processed}/{classifySnap.totalCandidates}
+                  </span>
+                ) : (
+                  'Classify LLM'
+                )}
+              </button>
+            </>
+          )}
           <button
             onClick={handleRescore}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 cursor-pointer"
+            disabled={Boolean(cloudRescoring)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
           >
-            <Activity className="w-3.5 h-3.5" /> Rescore
+            {cloudRescoring ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Activity className="w-3.5 h-3.5" />}
+            {cloudRescoring ? `Scoring ${cloudRescoring.scored}...` : 'Rescore'}
           </button>
-          <button
-            onClick={handleDigest}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" /> Export Digest
-          </button>
+          {!isCloudMode && (
+            <button
+              onClick={handleDigest}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" /> Export Digest
+            </button>
+          )}
           <button
             onClick={() => void (activeView === 'tracker' ? refreshTracker() : refresh())}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-sky-600 text-white hover:bg-sky-500 cursor-pointer"
@@ -916,12 +1057,36 @@ export default function App() {
       {/* Main Split Workspace */}
       <div className="flex-1 flex min-h-0">
         {activeView === 'settings' ? (
-          <SettingsView
-            onNotify={showToast}
-            onRescore={handleRescoreAll}
-            onProfileUpdated={() => void refreshProfileSummary()}
-            onDirtyChange={setSettingsDirty}
-          />
+          isCloudMode ? (
+            <div className="flex-1 overflow-y-auto">
+              <CloudSettingsView
+                cv={authCv}
+                aiUsage={authAiUsage}
+                onRefreshMe={loadMe}
+                onProfileSaved={async () => {
+                  await loadMe();
+                  await refreshProfileSummary();
+                  await refresh();
+                }}
+                onSignedOut={() => {
+                  setAuthUser(null);
+                  setAuthCv(null);
+                  setAuthAiUsage(null);
+                  setLeads([]);
+                  setSelectedLead(null);
+                  setActiveView('search');
+                }}
+                onNotify={showToast}
+              />
+            </div>
+          ) : (
+            <SettingsView
+              onNotify={showToast}
+              onRescore={handleRescoreAll}
+              onProfileUpdated={() => void refreshProfileSummary()}
+              onDirtyChange={setSettingsDirty}
+            />
+          )
         ) : activeView === 'tracker' ? (
           <TrackerView
             pinned={trackerPinned}
@@ -1065,6 +1230,7 @@ export default function App() {
           <LeadDrawer
             lead={selectedLead}
             mode={activeView !== 'tracker' && browseMode === 'feed' ? 'apply' : 'detail'}
+            cloudMode={isCloudMode}
             browserBusyReason={browserBusyReason}
             onClose={() => setSelectedLead(null)}
             onUpdate={(id, status, notes) =>

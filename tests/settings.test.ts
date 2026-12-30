@@ -246,4 +246,30 @@ describe('Settings validators & persistence', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('validates optional roleFamilies on sources and roleFamily on scoring roles', () => {
+    const sources = loadExampleJson<SourcesFileConfig>(root, 'sources.example.json');
+    const badSources = {
+      ...sources,
+      sources: [{ ...sources.sources[0]!, roleFamilies: ['invalid_family'] }],
+    };
+    const sr = validateSourcesConfig(badSources);
+    assert.equal(sr.ok, false);
+    if (!sr.ok) assert.ok(sr.errors.some((e) => e.includes('roleFamilies')));
+
+    const scoring = loadExampleJson<ScoringConfig>(root, 'scoring.example.json');
+    const badScoring = {
+      ...scoring,
+      roles: [{ ...scoring.roles[0]!, roleFamily: 'not_real' }],
+    };
+    const scr = validateScoringConfig(badScoring);
+    assert.equal(scr.ok, false);
+    if (!scr.ok) assert.ok(scr.errors.some((e) => e.includes('roleFamily')));
+
+    const goodScoring = {
+      ...scoring,
+      roles: [{ ...scoring.roles[0]!, roleFamily: 'engineering' }],
+    };
+    assert.equal(validateScoringConfig(goodScoring).ok, true);
+  });
 });

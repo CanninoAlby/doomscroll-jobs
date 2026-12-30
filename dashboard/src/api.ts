@@ -1,8 +1,12 @@
 import type {
   AccountsResponse,
   AccountsSettingsConfig,
+  AiUsageSummary,
+  AppRuntimeInfo,
+  ByokSettingsView,
   ClassifySnapshot,
   CuratedAccountEntry,
+  CvMetadata,
   DatasetKind,
   DiscoveredAccountRecord,
   DmLanguage,
@@ -16,9 +20,12 @@ import type {
   LeadFilters,
   LeadRecord,
   LeadStatus,
+  OnboardingProfilePayload,
+  ParsedCvDraft,
   PerRoleCvFitItem,
   ProfileConfig,
   ProfileSummaryResponse,
+  RescoreBatchResponse,
   RunRecord,
   ScoringConfig,
   ScrapeSnapshot,
@@ -27,14 +34,173 @@ import type {
   SourceSummary,
   StatsResponse,
   TestLlmResponse,
+  UserSessionInfo,
 } from './types.ts';
 
 async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { credentials: 'include', ...init });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}: ${await res.text()}`);
   }
   return res.json() as Promise<T>;
+}
+
+export async function fetchRuntimeMeta(): Promise<AppRuntimeInfo> {
+  try {
+    return await jsonFetch<AppRuntimeInfo>('/api/meta');
+  } catch {
+    return {
+      mode: 'local',
+      features: {
+        auth: false,
+        onboarding: false,
+        dmBrowserPrefill: true,
+        localScrapeControl: true,
+        byokAi: false,
+        googleOAuth: false,
+        turnstile: false,
+      },
+      turnstileSiteKey: null,
+      lastIngestAt: null,
+    };
+  }
+}
+
+export async function fetchMe(): Promise<{
+  user: UserSessionInfo;
+  cv: CvMetadata | null;
+  aiUsage: AiUsageSummary;
+}> {
+  return jsonFetch('/api/me');
+}
+
+export async function signUpEmail(payload: {
+  name: string;
+  email: string;
+  password: string;
+  turnstileToken?: string;
+}): Promise<unknown> {
+  return jsonFetch('/api/auth/sign-up/email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function signInEmail(payload: {
+  email: string;
+  password: string;
+  turnstileToken?: string;
+}): Promise<unknown> {
+  return jsonFetch('/api/auth/sign-in/email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function signInGoogle(): Promise<void> {
+  const res = await jsonFetch<{ url?: string; redirect?: boolean }>('/api/auth/sign-in/social', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ provider: 'google', callbackURL: window.location.origin }),
+  });
+  if (res.url) {
+    window.location.assign(res.url);
+  }
+}
+
+export async function signOut(): Promise<void> {
+  await fetch('/api/auth/sign-out', { method: 'POST', credentials: 'include' }).catch(() => {});
+}
+
+export async function deleteAccount(): Promise<{ ok: boolean }> {
+  return jsonFetch('/api/account', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirm: true }),
+  });
+}
+
+export async function uploadCv(file: File, extractedText: string): Promise<{ ok: boolean; cv: CvMetadata }> {
+  const form = new FormData();
+  form.set('file', file);
+  form.set('extractedText', extractedText);
+  return jsonFetch('/api/cv', { method: 'POST', body: form });
+}
+
+export async function deleteCv(): Promise<{ ok: boolean }> {
+  return jsonFetch('/api/cv', { method: 'DELETE' });
+}
+
+export async function parseCvText(extractedText: string): Promise<{
+  ok: boolean;
+  draft: ParsedCvDraft;
+  aiUsage: AiUsageSummary;
+}> {
+  return jsonFetch('/api/onboarding/parse-cv', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ extractedText }),
+  });
+}
+
+export async function completeOnboarding(
+  payload: OnboardingProfilePayload
+): Promise<{ ok: boolean; profileVersion: number; remainingToScore: number }> {
+  return jsonFetch('/api/onboarding/complete', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchCloudProfile(): Promise<{
+  onboardingCompleted: boolean;
+  profileVersion: number;
+  onboardingPayload: OnboardingProfilePayload | null;
+}> {
+  return jsonFetch('/api/profile');
+}
+
+export async function saveCloudProfile(
+  payload: OnboardingProfilePayload
+): Promise<{ ok: boolean; profileVersion: number; remainingToScore: number }> {
+  return jsonFetch('/api/profile', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchByokSettings(): Promise<{
+  settings: ByokSettingsView;
+  aiUsage: AiUsageSummary;
+}> {
+  return jsonFetch('/api/settings/byok');
+}
+
+export async function saveByokSettings(payload: {
+  byokEnabled: boolean;
+  byokApiUrl: string;
+  byokModel: string;
+  byokApiKey?: string;
+  clearApiKey?: boolean;
+  autoLlmDraft?: boolean;
+}): Promise<{ ok: boolean; settings: ByokSettingsView }> {
+  return jsonFetch('/api/settings/byok', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function triggerRescoreBatch(limit = 25): Promise<RescoreBatchResponse> {
+  return jsonFetch('/api/rescore-batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ limit }),
+  });
 }
 
 function buildFilterParams(filters: LeadFilters): URLSearchParams {

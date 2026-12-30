@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_OPENCODE_MODEL } from './llm.js';
+import { validateRoleFamilies } from './shared/settings-validators.js';
 import type {
   AccountsFileConfig,
   DmAnglePair,
@@ -8,6 +9,7 @@ import type {
   DraftDefaultLanguage,
   LeadRecord,
   ProfileConfig,
+  RoleFamily,
   ScoringConfig,
   SkillRule,
   SourceConfig,
@@ -282,6 +284,11 @@ export function validateSourcesConfig(input: unknown): ValidationResult<SourcesF
         };
         if (typeof s.tagId === 'string' && s.tagId.trim()) entry.tagId = s.tagId.trim();
         if (typeof s.useAfterDate === 'boolean') entry.useAfterDate = s.useAfterDate;
+        if (s.roleFamilies !== undefined) {
+          const rf = validateRoleFamilies(s.roleFamilies, `sources[${i}].roleFamilies`);
+          if (!rf.ok) errors.push(...rf.errors);
+          else entry.roleFamilies = rf.value;
+        }
         sources.push(entry);
       }
     });
@@ -750,8 +757,21 @@ export function validateScoringConfig(input: unknown): ValidationResult<ScoringC
       if (!category) errors.push(`roles[${i}].category must be dev | eng | non-dev.`);
       if (!priority) errors.push(`roles[${i}].priority must be boost | normal | penalty.`);
       const patterns = validateRegexList(role.patterns, `roles[${i}].patterns`, errors);
+      let roleFamily: RoleFamily | undefined;
+      if (role.roleFamily !== undefined) {
+        const rf = validateRoleFamilies([role.roleFamily], `roles[${i}].roleFamily`);
+        if (!rf.ok) errors.push(...rf.errors);
+        else roleFamily = rf.value[0];
+      }
       if (id && label && category && priority && patterns.length > 0) {
-        roles.push({ id, label, category, priority, patterns });
+        roles.push({
+          id,
+          label,
+          category,
+          priority,
+          patterns,
+          ...(roleFamily ? { roleFamily } : {}),
+        });
       }
     });
   }

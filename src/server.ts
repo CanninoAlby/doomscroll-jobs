@@ -193,6 +193,23 @@ export function startDashboardServer(
       const reqUrl = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
       const pathname = reqUrl.pathname;
 
+      if (pathname === '/api/meta' && req.method === 'GET') {
+        return sendJson(res, 200, {
+          mode: 'local',
+          features: {
+            auth: false,
+            onboarding: false,
+            dmBrowserPrefill: true,
+            localScrapeControl: true,
+            byokAi: false,
+            googleOAuth: false,
+            turnstile: false,
+          },
+          turnstileSiteKey: null,
+          lastIngestAt: null,
+        });
+      }
+
       if (pathname === '/api/leads' && req.method === 'GET') {
         const leads = db.listLeads(parseLeadQuery(reqUrl));
         return sendJson(res, 200, { leads });

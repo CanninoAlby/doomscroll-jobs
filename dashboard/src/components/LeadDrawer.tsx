@@ -43,6 +43,7 @@ import { ThreadMetaBadges } from './ThreadMetaBadges.tsx';
 interface LeadDrawerProps {
   lead: LeadRecord | null;
   mode?: 'detail' | 'apply';
+  cloudMode?: boolean;
   browserBusyReason: string | null;
   onClose: () => void;
   onUpdate: (id: number, status: LeadStatus, notes: string) => void;
@@ -54,6 +55,7 @@ interface LeadDrawerProps {
 export function LeadDrawer({
   lead,
   mode = 'detail',
+  cloudMode = false,
   browserBusyReason,
   onClose,
   onUpdate,
@@ -493,15 +495,28 @@ export function LeadDrawer({
           {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
           {copied ? 'Copied' : 'Copy'}
         </button>
-        <button
-          type="button"
-          disabled={dmBusy || !draft.trim() || Boolean(browserBusyReason)}
-          title={browserBusyReason ?? 'Open Threads/IG profile in Chromium and pre-fill draft (never clicks Send)'}
-          onClick={() => void handlePrefill()}
-          className="flex items-center gap-1 px-2 py-1 rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer ml-auto"
-        >
-          <Send className="w-3 h-3" /> Open &amp; Pre-fill
-        </button>
+        {cloudMode ? (
+          <a
+            href={`https://www.threads.com/@${encodeURIComponent(lead.author.replace(/^@+/, ''))}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => onOpenExternal(lead)}
+            title="Open Threads profile in a new tab to paste your draft manually (never auto-sends)"
+            className="flex items-center gap-1 px-2 py-1 rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 ml-auto"
+          >
+            <ExternalLink className="w-3 h-3" /> Open Profile
+          </a>
+        ) : (
+          <button
+            type="button"
+            disabled={dmBusy || !draft.trim() || Boolean(browserBusyReason)}
+            title={browserBusyReason ?? 'Open Threads/IG profile in Chromium and pre-fill draft (never clicks Send)'}
+            onClick={() => void handlePrefill()}
+            className="flex items-center gap-1 px-2 py-1 rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer ml-auto"
+          >
+            <Send className="w-3 h-3" /> Open &amp; Pre-fill
+          </button>
+        )}
       </div>
 
       <div className="flex items-center justify-between text-[10px] text-slate-500">
@@ -512,7 +527,7 @@ export function LeadDrawer({
             onChange={(e) => toggleAutoLlm(e.target.checked)}
             className="accent-sky-500"
           />
-          Auto-LLM on Generate (OpenCode)
+          {cloudMode ? 'Auto-LLM on Generate' : 'Auto-LLM on Generate (OpenCode)'}
         </label>
         <span className="tabular-nums">{draft.length} chars</span>
       </div>

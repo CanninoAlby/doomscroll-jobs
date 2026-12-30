@@ -1,0 +1,11 @@
+# Local development secrets for `worker/` — copy to `.dev.vars` (gitignored).
+# In production, set these as Cloudflare Workers secrets (never commit real values).
+BETTER_AUTH_SECRET=replace-with-32-plus-random-chars
+BETTER_AUTH_URL=http://127.0.0.1:8787
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+TURNSTILE_SITE_KEY=
+TURNSTILE_SECRET_KEY=
+INGEST_API_TOKEN=replace-with-random-ingest-token
+BYOK_ENCRYPTION_KEY=replace-with-base64-32-byte-aes-gcm-key
+WORKERS_AI_MODEL=@cf/meta/llama-3.1-8b-instruct

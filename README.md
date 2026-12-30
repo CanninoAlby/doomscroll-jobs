@@ -108,6 +108,7 @@ Edit your local gitignored files inside `config/` (or use the built-in **Setting
 - `npm run probe` — inspect live feed DOM markup (`logs/probe-*.json`).
 - `npm run probe-dm -- @handle` — inspect live Threads/IG DM controls (never sends).
 - `npm run scrape` — CLI scrape with progress logs (`-- --headless` / `-- --debug-dump`).
+- `npm run scrape:push` — push scraped posts (or existing local SQLite via `-- --from-db --dataset search|accounts`) to `CLOUD_INGEST_URL` using `CLOUD_INGEST_TOKEN`.
 - `npm run rescore` — re-evaluate all DB posts after editing `config/*.json`.
 - `npm run dedupe` — retroactively mark same- & cross-author duplicate posts as excluded (`duplicate`).
 - `npm run list` — terminal table (`-- --status pinned --limit 20`).
@@ -133,5 +134,25 @@ Edit your local gitignored files inside `config/` (or use the built-in **Setting
 # Add -Headless for background runs, or -Unregister to remove
 ```
 
+## Multi-User Cloud Mode (Cloudflare Free Tier)
+The `worker/` package hosts DoomScroll Jobs as a multi-user web app on **Cloudflare Workers + Static Assets + D1 + R2 + Workers AI** (free tier friendly) while keeping the local Playwright scraper decoupled on your PC (or Oracle Cloud Always Free later):
+- Auth: Better Auth on D1 (Email/Password + Google OAuth) + optional Cloudflare Turnstile verification.
+- Onboarding: client-side PDF/DOCX extraction (`pdfjs-dist` / `mammoth`, lazy-loaded), private R2 CV storage (owner-only download & delete), Workers AI profile pre-fill with manual fallback, and 6 guided preference questions across 12 computer-based role families.
+- Shared pool: local runner pushes batches via `npm run scrape:push` (`CLOUD_INGEST_URL` / `CLOUD_INGEST_TOKEN` in `.env`); scoring, exclusions, notes, and drafts are 100% per-user.
+- Local secrets template: `worker/.dev.vars.example` (copy to gitignored `worker/.dev.vars` for local dev; use Workers secrets in production).
+
+```powershell
+# 1. Build root + dashboard (copies dashboard/dist into Worker static assets)
+npm run build
+
+# 2. Install & build the Cloudflare Worker via cf CLI
+npm --prefix worker install
+npm --prefix worker run typecheck
+npm --prefix worker run build
+
+# 3. Apply D1 schema locally (or remote with cf d1 migrations)
+# Schema file: worker/migrations/0001_init.sql
+```
+
 ## Privacy & Git Hygiene
-Gitignored automatically via `.gitignore`: `config/*.local.json`, `config/{accounts,profile,scoring,sources}.json`, `GEMINI.md`, `.env`, `data/`, `logs/`, `digests/`, `*.sqlite*`, `node_modules/`, `dist/`, `dashboard/dist/`. Tracked templates live at `config/*.example.json`.
+Gitignored automatically via `.gitignore`: `config/*.local.json`, `config/{accounts,profile,scoring,sources}.json`, `GEMINI.md`, `.env`, `.dev.vars`, `.cf/`, `.wrangler/`, `.cloudflare/`, `data/`, `logs/`, `digests/`, `*.sqlite*`, `node_modules/`, `dist/`, `dashboard/dist/`. Tracked templates live at `config/*.example.json` and `worker/.dev.vars.example`.
