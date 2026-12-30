@@ -1,3 +1,4 @@
+import { toSafeHttpUrl } from '@doomscroll/shared';
 import {
   CheckCircle2,
   ExternalLink,
@@ -204,18 +205,20 @@ function TrackerCard({
           <EyeOff className="w-3 h-3" /> Dismiss
         </button>
 
-        <a
-          href={lead.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => {
-            e.stopPropagation();
-            onOpenExternal(lead);
-          }}
-          className="ml-auto flex items-center gap-1 px-2 py-1 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:text-sky-300 hover:border-sky-500/40"
-        >
-          Open <ExternalLink className="w-3 h-3" />
-        </a>
+        {toSafeHttpUrl(lead.url) && (
+          <a
+            href={toSafeHttpUrl(lead.url)!}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenExternal(lead);
+            }}
+            className="ml-auto flex items-center gap-1 px-2 py-1 rounded border border-slate-700 bg-slate-950 text-slate-300 hover:text-sky-300 hover:border-sky-500/40"
+          >
+            Open <ExternalLink className="w-3 h-3" />
+          </a>
+        )}
       </div>
     </div>
   );

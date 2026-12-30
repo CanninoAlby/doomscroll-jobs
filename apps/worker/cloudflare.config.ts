@@ -7,14 +7,17 @@ export default defineConfig(({ mode }) => ({
     entrypoint,
     compatibilityDate: '2026-12-30',
     compatibilityFlags: ['nodejs_compat'],
+    previewUrls: false,
     assets: {
       notFoundHandling: 'single-page-application',
       runWorkerFirst: ['/api/*'],
     },
     observability: {
       enabled: true,
+      headSamplingRate: 0.25,
       traces: {
         enabled: true,
+        headSamplingRate: 0.25,
       },
     },
     env: {

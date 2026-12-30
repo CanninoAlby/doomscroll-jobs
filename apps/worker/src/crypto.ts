@@ -40,22 +40,73 @@ async function importAesKey(secretSeed: string): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }
 
-export async function encryptSecret(plaintext: string, secretSeed: string): Promise<string> {
+function encodeAad(aad?: string): Uint8Array<ArrayBuffer> | undefined {
+  if (!aad) return undefined;
+  const encoded = new TextEncoder().encode(aad);
+  const buffer = new ArrayBuffer(encoded.byteLength);
+  const out = new Uint8Array(buffer);
+  out.set(encoded);
+  return out;
+}
+
+/**
+ * Encrypts plaintext using AES-256-GCM and emits versioned `v1.<iv>.<ciphertext>`.
+ * When `aad` is provided (e.g. owning user_id), decryption must supply the exact same `aad`.
+ */
+export async function encryptSecret(
+  plaintext: string,
+  secretSeed: string,
+  aad?: string
+): Promise<string> {
+  if (!secretSeed) {
+    throw new Error('Encryption secret is required.');
+  }
   const key = await importAesKey(secretSeed);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encoded = new TextEncoder().encode(plaintext);
-  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
-  return `${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ciphertext))}`;
+  const additionalData = encodeAad(aad);
+  const ciphertext = await crypto.subtle.encrypt(
+    additionalData ? { name: 'AES-GCM', iv, additionalData } : { name: 'AES-GCM', iv },
+    key,
+    encoded
+  );
+  return `v1.${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ciphertext))}`;
 }
 
-export async function decryptSecret(payload: string, secretSeed: string): Promise<string> {
-  const parts = payload.split('.');
-  if (parts.length !== 2 || !parts[0] || !parts[1]) {
-    throw new Error('Invalid encrypted secret format.');
+/**
+ * Decrypts `v1.<iv>.<ciphertext>` payloads with AAD binding.
+ * Retains read-only compatibility for legacy unversioned `<iv>.<ciphertext>` payloads.
+ */
+export async function decryptSecret(
+  payload: string,
+  secretSeed: string,
+  aad?: string
+): Promise<string> {
+  if (!secretSeed) {
+    throw new Error('Encryption secret is required.');
   }
+  const parts = payload.split('.');
   const key = await importAesKey(secretSeed);
-  const iv = base64ToBytes(parts[0]);
-  const data = base64ToBytes(parts[1]);
-  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
-  return new TextDecoder().decode(plain);
+
+  if (parts.length === 3 && parts[0] === 'v1' && parts[1] && parts[2]) {
+    const iv = base64ToBytes(parts[1]);
+    const data = base64ToBytes(parts[2]);
+    const additionalData = encodeAad(aad);
+    const plain = await crypto.subtle.decrypt(
+      additionalData ? { name: 'AES-GCM', iv, additionalData } : { name: 'AES-GCM', iv },
+      key,
+      data
+    );
+    return new TextDecoder().decode(plain);
+  }
+
+  // Legacy 2-part fallback (read-only) for any pre-v1 encrypted value
+  if (parts.length === 2 && parts[0] && parts[1]) {
+    const iv = base64ToBytes(parts[0]);
+    const data = base64ToBytes(parts[1]);
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, data);
+    return new TextDecoder().decode(plain);
+  }
+
+  throw new Error('Invalid encrypted secret format.');
 }

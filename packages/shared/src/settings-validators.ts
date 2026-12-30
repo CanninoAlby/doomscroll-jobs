@@ -1,3 +1,4 @@
+import { validatePublicHttpsEndpoint } from './security.js';
 import {
   ALL_ROLE_FAMILIES,
   type OnboardingProfilePayload,
@@ -75,7 +76,16 @@ export function validateByokConfig(input: unknown): ValidationResult<{
   if (!isRecord(input)) return { ok: false, errors: ['Expected a JSON object.'] };
   const errors: string[] = [];
   const byokEnabled = Boolean(input.byokEnabled);
-  const byokApiUrl = validateOptionalHttpUrl(input.byokApiUrl, 'byokApiUrl', errors);
+  const rawByokUrl = asTrimmedString(input.byokApiUrl);
+  let byokApiUrl = '';
+  if (rawByokUrl) {
+    const urlCheck = validatePublicHttpsEndpoint(rawByokUrl);
+    if (!urlCheck.ok) {
+      errors.push(`byokApiUrl: ${urlCheck.error}`);
+    } else {
+      byokApiUrl = urlCheck.url;
+    }
+  }
   const byokModel = asTrimmedString(input.byokModel);
   const byokApiKey = typeof input.byokApiKey === 'string' ? input.byokApiKey.trim() : undefined;
   const clearApiKey = typeof input.clearApiKey === 'boolean' ? input.clearApiKey : undefined;

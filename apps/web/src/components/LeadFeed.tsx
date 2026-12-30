@@ -1,3 +1,4 @@
+import { toSafeHttpUrl } from '@doomscroll/shared';
 import { useEffect, useRef, useState } from 'react';
 import type { TouchEvent } from 'react';
 import {
@@ -175,7 +176,9 @@ export function LeadFeed({
   };
 
   const triggerOpenThread = (target: LeadRecord) => {
-    window.open(target.url, '_blank', 'noopener,noreferrer');
+    const safeUrl = toSafeHttpUrl(target.url);
+    if (!safeUrl) return;
+    window.open(safeUrl, '_blank', 'noopener,noreferrer');
     onOpenThread(target);
   };
 
@@ -590,17 +593,21 @@ export function LeadFeed({
                     <Link2 className="w-3 h-3" /> Links ({lead.links.length})
                   </div>
                   <div className="space-y-1">
-                    {lead.links.map((link) => (
-                      <a
-                        key={link}
-                        href={link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block truncate text-[11px] text-sky-400 hover:underline bg-slate-950 px-2.5 py-1.5 rounded border border-slate-800"
-                      >
-                        {link}
-                      </a>
-                    ))}
+                    {lead.links.map((link) => {
+                      const safe = toSafeHttpUrl(link);
+                      if (!safe) return null;
+                      return (
+                        <a
+                          key={link}
+                          href={safe}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block truncate text-[11px] text-sky-400 hover:underline bg-slate-950 px-2.5 py-1.5 rounded border border-slate-800"
+                        >
+                          {link}
+                        </a>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -787,14 +794,16 @@ export function LeadFeed({
                   </>
                 )}
               </button>
-              <a
-                href={mediaUrls[safePosterIndex]}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1 px-2.5 py-1 rounded border border-slate-700 bg-slate-950 text-slate-200 hover:text-sky-300 hover:border-sky-500/40"
-              >
-                Open Original <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+              {toSafeHttpUrl(mediaUrls[safePosterIndex]) && (
+                <a
+                  href={toSafeHttpUrl(mediaUrls[safePosterIndex])!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded border border-slate-700 bg-slate-950 text-slate-200 hover:text-sky-300 hover:border-sky-500/40"
+                >
+                  Open Original <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => {

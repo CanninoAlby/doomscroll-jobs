@@ -3,6 +3,7 @@ import {
   computeContentHashAsync,
   extractNeutralFields,
   isDuplicateJobPost,
+  toSafeHttpUrl,
   type DatasetKind,
   type IngestBatchRequest,
   type IngestBatchResponse,
@@ -11,19 +12,50 @@ import {
 import { constantTimeEquals } from './crypto.js';
 import type { WorkerEnv } from './env.js';
 import { parseJson } from './mappers.js';
+import { checkApiRateLimit, getTrustedClientIp } from './rate-limit.js';
+
+const MAX_POST_TEXT_CHARS = 16_000;
+const MAX_THREAD_PARTS = 20;
+const MAX_THREAD_PART_CHARS = 8_000;
+const MAX_LINKS_PER_POST = 30;
+const MAX_MEDIA_PER_POST = 20;
 
 function isValidPost(raw: unknown): raw is RawThreadPost {
   if (typeof raw !== 'object' || raw === null) return false;
   const p = raw as Record<string, unknown>;
-  return (
-    typeof p.url === 'string' &&
-    p.url.trim().length > 0 &&
-    typeof p.author === 'string' &&
-    p.author.trim().length > 0 &&
-    typeof p.text === 'string' &&
-    Array.isArray(p.threadParts) &&
-    Array.isArray(p.links)
-  );
+  if (
+    typeof p.url !== 'string' ||
+    !toSafeHttpUrl(p.url) ||
+    typeof p.author !== 'string' ||
+    p.author.trim().length === 0 ||
+    typeof p.text !== 'string' ||
+    p.text.length > MAX_POST_TEXT_CHARS ||
+    !Array.isArray(p.threadParts) ||
+    p.threadParts.length > MAX_THREAD_PARTS ||
+    !Array.isArray(p.links) ||
+    p.links.length > MAX_LINKS_PER_POST
+  ) {
+    return false;
+  }
+  if (p.threadParts.some((part) => typeof part !== 'string' || part.length > MAX_THREAD_PART_CHARS)) {
+    return false;
+  }
+  if (p.mediaUrls !== undefined) {
+    if (!Array.isArray(p.mediaUrls) || p.mediaUrls.length > MAX_MEDIA_PER_POST) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sanitizeHttpUrlList(values: unknown[]): string[] {
+  const out: string[] = [];
+  for (const v of values) {
+    if (typeof v !== 'string') continue;
+    const safe = toSafeHttpUrl(v);
+    if (safe) out.push(safe);
+  }
+  return Array.from(new Set(out));
 }
 
 function mergeUniqueStrings(a: string[], b: string[]): string[] {
@@ -44,7 +76,16 @@ export async function handleIngestRequest(
 
   const authHeader = request.headers.get('Authorization') ?? '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-  if (!bearer || !(await constantTimeEquals(bearer, expectedToken))) {
+  const tokenValid = bearer ? await constantTimeEquals(bearer, expectedToken) : false;
+  if (!tokenValid) {
+    const clientIp = getTrustedClientIp(request);
+    const rl = await checkApiRateLimit(env.DB, `ingest-auth:${clientIp}`, 10, 60);
+    if (!rl.allowed) {
+      return Response.json(
+        { ok: false, error: 'Too many unauthorized requests.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } }
+      );
+    }
     return Response.json({ ok: false, error: 'Unauthorized ingest token.' }, { status: 401 });
   }
 
@@ -116,11 +157,26 @@ export async function handleIngestRequest(
       continue;
     }
 
+    const safeUrl = toSafeHttpUrl(rawPost.url);
     const canonicalUrl = canonicalizeThreadUrl(rawPost.url);
+    if (!safeUrl || !canonicalUrl) {
+      postsSkipped++;
+      continue;
+    }
     const cleanAuthor = rawPost.author.trim().replace(/^@+/, '');
+    const safeLinks = sanitizeHttpUrlList(rawPost.links);
+    const safeMediaUrls = sanitizeHttpUrlList(rawPost.mediaUrls ?? []);
     const combinedText = [rawPost.text, ...rawPost.threadParts].join('\n');
     const contentHash = await computeContentHashAsync(cleanAuthor, combinedText);
-    const neutral = extractNeutralFields({ ...rawPost, author: cleanAuthor, dataset });
+    const neutral = extractNeutralFields({
+      ...rawPost,
+      url: safeUrl,
+      links: safeLinks,
+      mediaUrls: safeMediaUrls,
+      author: cleanAuthor,
+      dataset,
+    });
+    neutral.links = sanitizeHttpUrlList(neutral.links);
 
     const existing = await env.DB.prepare(
       `SELECT id, raw_text, thread_parts_json, links_json, media_urls_json, source_ids_json, content_hash, extracted_json
@@ -147,7 +203,7 @@ export async function handleIngestRequest(
       const mergedLinks = mergeUniqueStrings(parseJson<string[]>(existing.links_json, []), neutral.links);
       const mergedMedia = mergeUniqueStrings(
         parseJson<string[]>(existing.media_urls_json, []),
-        rawPost.mediaUrls ?? []
+        safeMediaUrls
       );
       const mergedSources = mergeUniqueStrings(
         parseJson<string[]>(existing.source_ids_json, []),
@@ -212,7 +268,7 @@ export async function handleIngestRequest(
     )
       .bind(
         dataset,
-        rawPost.url.trim(),
+        safeUrl,
         canonicalUrl,
         cleanAuthor,
         rawPost.tag ?? null,
@@ -220,7 +276,7 @@ export async function handleIngestRequest(
         rawPost.text,
         JSON.stringify(rawPost.threadParts),
         JSON.stringify(neutral.links),
-        JSON.stringify(rawPost.mediaUrls ?? []),
+        JSON.stringify(safeMediaUrls),
         JSON.stringify(rawPost.sourceId ? [rawPost.sourceId] : []),
         contentHash,
         JSON.stringify(neutral),

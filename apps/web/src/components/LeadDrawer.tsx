@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { toSafeHttpUrl } from '@doomscroll/shared';
 import {
   AlertTriangle,
   Check,
@@ -87,7 +88,7 @@ export function LeadDrawer({
   }, [lead, expanded, onExpandedChange]);
   const [autoLlm, setAutoLlm] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('thread-scrapper:auto-llm') === 'true';
+      return window.localStorage.getItem('doomscroll:auto-llm') === 'true';
     } catch {
       return false;
     }
@@ -96,7 +97,7 @@ export function LeadDrawer({
   const toggleAutoLlm = (next: boolean) => {
     setAutoLlm(next);
     try {
-      window.localStorage.setItem('thread-scrapper:auto-llm', String(next));
+      window.localStorage.setItem('doomscroll:auto-llm', String(next));
     } catch {
       // ignore storage errors
     }
@@ -865,11 +866,11 @@ export function LeadDrawer({
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
-            {expanded && (
+            {expanded && toSafeHttpUrl(lead.url) && (
               <a
-                href={lead.url}
+                href={toSafeHttpUrl(lead.url)!}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 onClick={() => onOpenExternal(lead)}
                 className="ml-auto flex items-center gap-1 px-2.5 py-1 rounded bg-sky-600 text-white hover:bg-sky-500"
               >
@@ -912,15 +913,17 @@ export function LeadDrawer({
             >
               <RotateCcw className="w-3.5 h-3.5" />
             </button>
-            <a
-              href={lead.url}
-              target="_blank"
-              rel="noreferrer"
-              onClick={() => onOpenExternal(lead)}
-              className="ml-auto flex items-center gap-1 px-2.5 py-1 rounded bg-sky-600 text-white hover:bg-sky-500"
-            >
-              Open <ExternalLink className="w-3 h-3" />
-            </a>
+            {toSafeHttpUrl(lead.url) && (
+              <a
+                href={toSafeHttpUrl(lead.url)!}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onOpenExternal(lead)}
+                className="ml-auto flex items-center gap-1 px-2.5 py-1 rounded bg-sky-600 text-white hover:bg-sky-500"
+              >
+                Open <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
           </>
         )}
       </div>
@@ -1051,17 +1054,21 @@ export function LeadDrawer({
                   <Link2 className="w-3.5 h-3.5" /> Extracted Links
                 </div>
                 <div className="space-y-1">
-                  {lead.links.map((link) => (
-                    <a
-                      key={link}
-                      href={link}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="block truncate text-sky-400 hover:underline bg-slate-950 px-2.5 py-1.5 rounded border border-slate-800"
-                    >
-                      {link}
-                    </a>
-                  ))}
+                  {lead.links.map((link) => {
+                    const safe = toSafeHttpUrl(link);
+                    if (!safe) return null;
+                    return (
+                      <a
+                        key={link}
+                        href={safe}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block truncate text-sky-400 hover:underline bg-slate-950 px-2.5 py-1.5 rounded border border-slate-800"
+                      >
+                        {link}
+                      </a>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1144,14 +1151,16 @@ export function LeadDrawer({
                   </>
                 )}
               </button>
-              <a
-                href={lead.mediaUrls[posterIndex]}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-1 px-2.5 py-1 rounded border border-slate-700 bg-slate-950 text-slate-200 hover:text-sky-300 hover:border-sky-500/40"
-              >
-                Open Original <ExternalLink className="w-3.5 h-3.5" />
-              </a>
+              {toSafeHttpUrl(lead.mediaUrls[posterIndex]) && (
+                <a
+                  href={toSafeHttpUrl(lead.mediaUrls[posterIndex])!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded border border-slate-700 bg-slate-950 text-slate-200 hover:text-sky-300 hover:border-sky-500/40"
+                >
+                  Open Original <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => {

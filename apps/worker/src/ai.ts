@@ -2,7 +2,9 @@ import {
   ALL_ROLE_FAMILIES,
   buildDraftPrompt,
   detectRoleFamilies,
+  extractRawHttpUrls,
   validateGeneratedDraft,
+  validatePublicHttpsEndpoint,
   type AiUsageSummary,
   type DmLanguage,
   type DmProfileConfig,
@@ -14,6 +16,33 @@ import { decryptSecret } from './crypto.js';
 import { AI_DAILY_LIMITS, type WorkerEnv } from './env.js';
 
 const DEFAULT_AI_MODEL = '@cf/meta/llama-3.1-8b-instruct';
+const MAX_BYOK_RESPONSE_BYTES = 256 * 1024;
+const BYOK_TIMEOUT_MS = 15_000;
+
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  if (!res.body) return '';
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error('BYOK provider response exceeded maximum allowed size.');
+    }
+    chunks.push(value);
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(combined);
+}
 
 function todayUtc(): string {
   return new Date().toISOString().slice(0, 10);
@@ -70,6 +99,7 @@ interface ByokRow {
 
 async function callByokLlm(
   row: ByokRow,
+  userId: string,
   env: WorkerEnv,
   systemPrompt: string,
   userPrompt: string
@@ -77,15 +107,24 @@ async function callByokLlm(
   if (!row.byok_api_url || !row.byok_model) {
     throw new Error('BYOK endpoint or model is missing.');
   }
+  const urlCheck = validatePublicHttpsEndpoint(row.byok_api_url);
+  if (!urlCheck.ok) {
+    throw new Error(`BYOK endpoint rejected: ${urlCheck.error}`);
+  }
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (row.byok_api_key_enc) {
-    const keySeed = env.BYOK_ENCRYPTION_KEY || env.BETTER_AUTH_SECRET;
-    const apiKey = await decryptSecret(row.byok_api_key_enc, keySeed);
+    const keySeed = env.BYOK_ENCRYPTION_KEY?.trim();
+    if (!keySeed) {
+      throw new Error('BYOK_ENCRYPTION_KEY is not configured on this Worker.');
+    }
+    const apiKey = await decryptSecret(row.byok_api_key_enc, keySeed, userId);
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
   }
-  const res = await fetch(row.byok_api_url, {
+  const res = await fetch(urlCheck.url, {
     method: 'POST',
     headers,
+    redirect: 'error',
+    signal: AbortSignal.timeout(BYOK_TIMEOUT_MS),
     body: JSON.stringify({
       model: row.byok_model,
       messages: [
@@ -98,7 +137,8 @@ async function callByokLlm(
   if (!res.ok) {
     throw new Error(`BYOK provider returned HTTP ${res.status}`);
   }
-  const data = (await res.json()) as {
+  const rawBody = await readBoundedText(res, MAX_BYOK_RESPONSE_BYTES);
+  const data = JSON.parse(rawBody) as {
     choices?: Array<{ message?: { content?: string } }>;
   };
   const text = data.choices?.[0]?.message?.content?.trim();
@@ -202,7 +242,7 @@ export async function parseCvWithAi(
   let raw = '';
   try {
     if (byok?.byok_enabled === 1 && byok.byok_api_url && byok.byok_model) {
-      raw = await callByokLlm(byok, env, systemPrompt, userPrompt);
+      raw = await callByokLlm(byok, userId, env, systemPrompt, userPrompt);
     } else {
       const allowed = await consumePlatformAiQuota(env.DB, userId, 'cv_parse');
       if (!allowed) {
@@ -296,7 +336,7 @@ export async function generateCloudDraftWithAi(params: {
     let model = '';
 
     if (byok?.byok_enabled === 1 && byok.byok_api_url && byok.byok_model) {
-      rawOutput = await callByokLlm(byok, env, systemPrompt, prompt);
+      rawOutput = await callByokLlm(byok, userId, env, systemPrompt, prompt);
       model = `byok:${byok.byok_model}`;
     } else {
       const allowed = await consumePlatformAiQuota(env.DB, userId, 'draft_llm');
@@ -318,9 +358,19 @@ export async function generateCloudDraftWithAi(params: {
       .replace(/\s*```$/, '')
       .trim();
 
+    const allowedUrls = Array.from(
+      new Set([
+        ...requiredUrls,
+        lead.url,
+        ...lead.links,
+        ...extractRawHttpUrls(baseDraft),
+        ...extractRawHttpUrls([lead.rawText, ...lead.threadParts].join('\n')),
+      ])
+    );
     const check = validateGeneratedDraft(cleaned, {
       requiredUrls,
       requiredEmail: dmProfile.email || undefined,
+      allowedUrls,
     });
     if (!check.ok) {
       return {

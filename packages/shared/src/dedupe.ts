@@ -24,13 +24,16 @@ const BOILERPLATE_WORDS = new Set([
 
 export function canonicalizeThreadUrl(rawUrl: string): string {
   try {
-    const url = new URL(rawUrl);
+    const url = new URL(rawUrl.trim());
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return '';
+    }
     url.hostname = url.hostname.replace(/^threads\.net$/i, 'www.threads.com');
     url.search = '';
     url.hash = '';
     return url.toString().replace(/\/+$/, '');
   } catch {
-    return rawUrl.trim().replace(/\/+$/, '');
+    return '';
   }
 }
 

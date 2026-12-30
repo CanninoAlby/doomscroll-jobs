@@ -1,3 +1,4 @@
+import { toSafeHttpUrl } from '@doomscroll/shared';
 import {
   ArrowDown,
   ArrowUp,
@@ -301,16 +302,18 @@ export function LeadTable({
                     >
                       <EyeOff className="w-3.5 h-3.5" />
                     </button>
-                    <a
-                      href={lead.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      onClick={() => onOpenExternal(lead)}
-                      title="Open on Threads"
-                      className="p-1 rounded text-slate-500 hover:text-slate-100 hover:bg-slate-800"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
+                    {toSafeHttpUrl(lead.url) && (
+                      <a
+                        href={toSafeHttpUrl(lead.url)!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => onOpenExternal(lead)}
+                        title="Open on Threads"
+                        className="p-1 rounded text-slate-500 hover:text-slate-100 hover:bg-slate-800"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
                   </div>
                 </td>
               </tr>

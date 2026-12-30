@@ -7,8 +7,8 @@ apps/*/dist/
 apps/worker/.cf/
 apps/worker/.wrangler/
 apps/worker/.cloudflare/
-dashboard/
-worker/
+/dashboard/
+/worker/
 data/
 logs/
 digests/

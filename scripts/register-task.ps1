@@ -42,14 +42,23 @@ if (-not (Test-Path $CliScript)) {
 
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
-$Subcommand = if ($Push) { "scrape:push" } else { "scrape" }
-$ScrapeArgs = "`"$CliScript`" $Subcommand --dataset $Dataset"
-if ($Headless) {
-  $ScrapeArgs += " --headless"
+# Reject cmd.exe metacharacters in resolved paths to avoid shell interpretation issues
+foreach ($p in @($RepoRoot, $NodePath, $CliScript, $LogFile)) {
+  if ($p -match '[&|<>^%!]') {
+    throw "Unsafe shell metacharacter detected in path: $p"
+  }
 }
 
-$WrapperCmd = "/c cd /d `"$RepoRoot`" && `"$NodePath`" $ScrapeArgs >> `"$LogFile`" 2>&1"
-$Action = New-ScheduledTaskAction -Execute "cmd.exe" -Argument $WrapperCmd -WorkingDirectory $RepoRoot
+$Subcommand = if ($Push) { "scrape:push" } else { "scrape" }
+$EscapedRepo = $RepoRoot.Replace("'", "''")
+$EscapedNode = $NodePath.Replace("'", "''")
+$EscapedCli = $CliScript.Replace("'", "''")
+$EscapedLog = $LogFile.Replace("'", "''")
+$PsArgs = @("'$EscapedCli'", $Subcommand, "--dataset", $Dataset)
+if ($Headless) { $PsArgs += "--headless" }
+$PsCommand = "Set-Location -LiteralPath '$EscapedRepo'; & '$EscapedNode' $($PsArgs -join ' ') *>> '$EscapedLog'"
+$EncodedCmd = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($PsCommand))
+$Action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand $EncodedCmd" -WorkingDirectory $RepoRoot
 
 $StartTime = [DateTime]::ParseExact($At, "HH:mm", $null)
 $Trigger = New-ScheduledTaskTrigger -Once -At $StartTime -RepetitionInterval (New-TimeSpan -Hours $IntervalHours)

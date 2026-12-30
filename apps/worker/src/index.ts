@@ -4,6 +4,7 @@ import {
   evaluatePostForUser,
   generateDeterministicDm,
   generateDeterministicEmail,
+  matchesCvMagicBytes,
   validateByokConfig,
   validateOnboardingProfile,
   type AppRuntimeInfo,
@@ -17,11 +18,10 @@ import {
   type OnboardingProfilePayload,
   type RescoreBatchResponse,
   type ScoringConfig,
-  type WorkMode,
 } from '@doomscroll/shared';
 import { hashPassword } from 'better-auth/crypto';
 import { generateCloudDraftWithAi, getAiUsage, parseCvWithAi } from './ai.js';
-import { createAuth, getSessionUser, isPublicSignupEnabled, verifyTurnstileToken } from './auth.js';
+import { createAuth, getSessionUser, isProdHttpsDeployment, isPublicSignupEnabled, verifyTurnstileToken } from './auth.js';
 import { constantTimeEquals, encryptSecret } from './crypto.js';
 import { MAX_CV_BYTES, MAX_CV_TEXT_CHARS, RESCORE_BATCH_SIZE, type WorkerEnv } from './env.js';
 import { handleIngestRequest } from './ingest.js';
@@ -34,6 +34,30 @@ import {
   type JoinedLeadRow,
   type UserProfileRow,
 } from './mappers.js';
+import { checkApiRateLimit, getTrustedClientIp } from './rate-limit.js';
+
+const MAX_NOTES_CHARS = 4_000;
+const MAX_DM_DRAFT_CHARS = 4_000;
+const MAX_EMAIL_SUBJECT_CHARS = 300;
+const MAX_EMAIL_BODY_CHARS = 8_000;
+
+function withSecurityHeaders(response: Response): Response {
+  const headers = new Headers(response.headers);
+  if (!headers.has('X-Content-Type-Options')) headers.set('X-Content-Type-Options', 'nosniff');
+  if (!headers.has('X-Frame-Options')) headers.set('X-Frame-Options', 'DENY');
+  if (!headers.has('Referrer-Policy')) headers.set('Referrer-Policy', 'no-referrer');
+  if (!headers.has('Strict-Transport-Security')) {
+    headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  if (!headers.has('Permissions-Policy')) {
+    headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -275,7 +299,20 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     }
     const authHeader = request.headers.get('Authorization') ?? '';
     const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    if (!bearer || !(await constantTimeEquals(bearer, expectedAdminToken))) {
+    const tokenValid = bearer ? await constantTimeEquals(bearer, expectedAdminToken) : false;
+    if (!tokenValid) {
+      const clientIp = getTrustedClientIp(request);
+      const rl = await checkApiRateLimit(env.DB, `admin-auth:${clientIp}`, 5, 60);
+      if (!rl.allowed) {
+        return new Response(JSON.stringify({ ok: false, error: 'Too many unauthorized requests.' }), {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Retry-After': String(rl.retryAfterSeconds),
+          },
+        });
+      }
       return json({ ok: false, error: 'Unauthorized admin token.' }, 401);
     }
 
@@ -339,7 +376,7 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       const token = body.turnstileToken ?? headerToken;
       const check = await verifyTurnstileToken(token, env, request.headers.get('CF-Connecting-IP'));
       if (!check.ok) {
-        return json({ ok: false, message: check.reason, error: check.reason }, 403);
+        return json({ ok: false, message: check.reason, error: check.reason }, check.status ?? 403);
       }
     }
     const auth = createAuth(env);
@@ -414,7 +451,17 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       env.DB.prepare('DELETE FROM "user" WHERE "id" = ?').bind(user.id),
     ]);
 
-    return json({ ok: true, deleted: true });
+    const secureAttr = isProdHttpsDeployment(env) ? '; Secure' : '';
+    const respHeaders = new Headers({
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    respHeaders.append('Set-Cookie', `better-auth.session_token=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secureAttr}`);
+    respHeaders.append('Set-Cookie', `__Secure-better-auth.session_token=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure`);
+    return new Response(JSON.stringify({ ok: true, deleted: true }), {
+      status: 200,
+      headers: respHeaders,
+    });
   }
 
   // Private R2 CV endpoints
@@ -440,6 +487,10 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     }
 
     const ext = lowerName.endsWith('.docx') ? 'docx' : 'pdf';
+    const headerBytes = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+    if (!matchesCvMagicBytes(headerBytes, ext)) {
+      return json({ ok: false, error: `Uploaded file content does not match a valid ${ext.toUpperCase()} document.` }, 400);
+    }
     const cvId = crypto.randomUUID();
     const r2Key = env.CVS ? `cvs/${user.id}/${cvId}.${ext}` : 'd1-text-only';
     const mimeType =
@@ -755,8 +806,11 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     if (parsed.value.clearApiKey) {
       nextKeyEnc = null;
     } else if (parsed.value.byokApiKey) {
-      const seed = env.BYOK_ENCRYPTION_KEY || env.BETTER_AUTH_SECRET;
-      nextKeyEnc = await encryptSecret(parsed.value.byokApiKey, seed);
+      const seed = env.BYOK_ENCRYPTION_KEY?.trim();
+      if (!seed) {
+        return json({ ok: false, error: 'BYOK_ENCRYPTION_KEY is not configured on this Worker.' }, 503);
+      }
+      nextKeyEnc = await encryptSecret(parsed.value.byokApiKey, seed, user.id);
     }
 
     const autoLlmDraft =
@@ -949,53 +1003,74 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     const includeExcluded = Boolean(body.includeExcluded);
     const preview = Boolean(body.preview);
 
-    const conds: string[] = ['jp.dataset = ?', "COALESCE(st.status, 'new') = 'new'"];
-    const binds: unknown[] = [user.id, user.id, dataset];
-    if (!includeExcluded) conds.push('COALESCE(s.excluded, 0) = 0');
-    const scoreConds: string[] = [];
-    if (pinBelow !== null) {
-      scoreConds.push('COALESCE(s.pin_score, 0) < ?');
-      binds.push(pinBelow);
-    }
-    if (cvBelow !== null) {
-      scoreConds.push('COALESCE(s.cv_score, 0) < ?');
-      binds.push(cvBelow);
-    }
-    if (scoreConds.length > 0) {
-      conds.push(`(${scoreConds.join(' OR ')})`);
-    } else if (!Array.isArray(body.ids) || body.ids.length === 0) {
-      return json({ ok: true, dismissed: 0, ids: [] });
+    const explicitIds = Array.isArray(body.ids)
+      ? Array.from(new Set(body.ids.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0))).slice(0, 500)
+      : null;
+
+    let ids: number[];
+    if (explicitIds && explicitIds.length > 0) {
+      ids = explicitIds;
+    } else {
+      const conds: string[] = ['jp.dataset = ?', "COALESCE(st.status, 'new') = 'new'"];
+      const binds: unknown[] = [user.id, user.id, dataset];
+      if (!includeExcluded) conds.push('COALESCE(s.excluded, 0) = 0');
+      const scoreConds: string[] = [];
+      if (pinBelow !== null) {
+        scoreConds.push('COALESCE(s.pin_score, 0) < ?');
+        binds.push(pinBelow);
+      }
+      if (cvBelow !== null) {
+        scoreConds.push('COALESCE(s.cv_score, 0) < ?');
+        binds.push(cvBelow);
+      }
+      if (scoreConds.length > 0) {
+        conds.push(`(${scoreConds.join(' OR ')})`);
+      } else {
+        return json({ ok: true, dismissed: 0, ids: [] });
+      }
+
+      const rows = await env.DB.prepare(
+        `SELECT jp.id
+         FROM job_posts jp
+         LEFT JOIN user_lead_scores s ON s.job_post_id = jp.id AND s.user_id = ?
+         LEFT JOIN user_lead_state st ON st.job_post_id = jp.id AND st.user_id = ?
+         WHERE ${conds.join(' AND ')}`
+      )
+        .bind(...binds)
+        .all<{ id: number }>();
+
+      ids = (rows.results ?? []).map((r) => r.id).slice(0, 500);
     }
 
-    const rows = await env.DB.prepare(
-      `SELECT jp.id
-       FROM job_posts jp
-       LEFT JOIN user_lead_scores s ON s.job_post_id = jp.id AND s.user_id = ?
-       LEFT JOIN user_lead_state st ON st.job_post_id = jp.id AND st.user_id = ?
-       WHERE ${conds.join(' AND ')}`
-    )
-      .bind(...binds)
-      .all<{ id: number }>();
-
-    const ids = (Array.isArray(body.ids) && body.ids.length > 0 ? body.ids : (rows.results ?? []).map((r) => r.id)).slice(0, 500);
     if (preview) {
       return json({ ok: true, count: ids.length, ids });
     }
 
     const now = new Date().toISOString();
+    let dismissedCount = 0;
+    const dismissedIds: number[] = [];
     if (ids.length > 0) {
       const stmts = ids.map((id) =>
         env.DB.prepare(
           `INSERT INTO user_lead_state (user_id, job_post_id, status, notes, updated_at)
-           VALUES (?, ?, 'dismissed', '', ?)
+           SELECT ?, id, 'dismissed', '', ?
+           FROM job_posts
+           WHERE id = ? AND dataset = ?
            ON CONFLICT(user_id, job_post_id) DO UPDATE SET
              status = 'dismissed',
-             updated_at = excluded.updated_at`
-        ).bind(user.id, id, now)
+             updated_at = excluded.updated_at
+           WHERE user_lead_state.status = 'new'`
+        ).bind(user.id, now, id, dataset)
       );
-      await env.DB.batch(stmts);
+      const results = await env.DB.batch(stmts);
+      for (let i = 0; i < results.length; i++) {
+        if ((results[i]?.meta?.changes ?? 0) > 0) {
+          dismissedCount++;
+          dismissedIds.push(ids[i]!);
+        }
+      }
     }
-    return json({ ok: true, dismissed: ids.length, ids });
+    return json({ ok: true, dismissed: dismissedCount, ids: dismissedIds });
   }
 
   if (pathname === '/api/leads/bulk-restore' && method === 'POST') {
@@ -1114,6 +1189,9 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
         language?: DmLanguage;
         role?: string;
       };
+      if (typeof body.draft === 'string' && body.draft.length > MAX_DM_DRAFT_CHARS) {
+        return json({ ok: false, error: `DM draft must not exceed ${MAX_DM_DRAFT_CHARS} characters.` }, 400);
+      }
       const now = new Date().toISOString();
       await env.DB.prepare(
         `INSERT INTO user_lead_state (user_id, job_post_id, status, notes, dm_draft, dm_language, dm_selected_role, dm_prepared_at, updated_at)
@@ -1204,6 +1282,12 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
 
     if (method === 'PATCH') {
       const body = (await request.json().catch(() => ({}))) as { subject?: string; body?: string };
+      if (typeof body.subject === 'string' && body.subject.length > MAX_EMAIL_SUBJECT_CHARS) {
+        return json({ ok: false, error: `Email subject must not exceed ${MAX_EMAIL_SUBJECT_CHARS} characters.` }, 400);
+      }
+      if (typeof body.body === 'string' && body.body.length > MAX_EMAIL_BODY_CHARS) {
+        return json({ ok: false, error: `Email body must not exceed ${MAX_EMAIL_BODY_CHARS} characters.` }, 400);
+      }
       const now = new Date().toISOString();
       await env.DB.prepare(
         `INSERT INTO user_lead_state (user_id, job_post_id, status, notes, email_subject_draft, email_body_draft, updated_at)
@@ -1306,6 +1390,9 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
       if (body.status !== undefined && !VALID_STATUSES.has(body.status)) {
         return json({ ok: false, error: 'Invalid status value.' }, 400);
       }
+      if (typeof body.notes === 'string' && body.notes.length > MAX_NOTES_CHARS) {
+        return json({ ok: false, error: `Notes must not exceed ${MAX_NOTES_CHARS} characters.` }, 400);
+      }
       const existing = await env.DB.prepare('SELECT id FROM job_posts WHERE id = ?')
         .bind(id)
         .first<{ id: number }>();
@@ -1328,96 +1415,106 @@ async function handleApi(request: Request, env: WorkerEnv, url: URL): Promise<Re
     }
   }
 
-  // Stats & facets (dataset-isolated, user-scoped)
+  // Stats & facets (dataset-isolated, user-scoped, SQL-aggregated for Free Tier CPU safety)
   if (pathname === '/api/stats' && method === 'GET') {
     const dataset = parseDataset(url.searchParams.get('dataset'));
-    const rows = await env.DB.prepare(
-      `SELECT jp.tag, jp.source_ids_json, jp.extracted_json,
-              s.pin_score, s.cv_score, s.excluded, s.passed, s.user_extracted_json,
-              st.status
-       FROM job_posts jp
-       LEFT JOIN user_lead_scores s ON s.job_post_id = jp.id AND s.user_id = ?
-       LEFT JOIN user_lead_state st ON st.job_post_id = jp.id AND st.user_id = ?
-       WHERE jp.dataset = ?`
-    )
-      .bind(user.id, user.id, dataset)
-      .all<{
-        tag: string | null;
-        source_ids_json: string;
-        extracted_json: string;
-        pin_score: number | null;
-        cv_score: number | null;
-        excluded: number | null;
-        passed: number | null;
-        user_extracted_json: string | null;
-        status: string | null;
-      }>();
 
-    const byStatus: Record<LeadStatus, number> = { new: 0, pinned: 0, applied: 0, dismissed: 0 };
-    let total = 0;
-    let passed = 0;
-    let excluded = 0;
-    let pinSum = 0;
-    let cvSum = 0;
-    let activeCount = 0;
-    let remoteCount = 0;
-    let eastJavaCount = 0;
-    const tagCounts = new Map<string, number>();
-    const sourceCounts = new Map<string, number>();
-    const applyCounts = new Map<string, number>();
+    const [agg, tagRows, sourceRows, applyRows, latestRun] = await Promise.all([
+      env.DB.prepare(
+        `SELECT
+           COUNT(*) AS total,
+           SUM(CASE WHEN COALESCE(s.excluded, 0) = 1 THEN 1 ELSE 0 END) AS excluded,
+           SUM(CASE WHEN COALESCE(s.excluded, 0) = 0 THEN 1 ELSE 0 END) AS active_count,
+           SUM(CASE WHEN COALESCE(s.excluded, 0) = 0 AND COALESCE(s.passed, 0) = 1 THEN 1 ELSE 0 END) AS passed,
+           AVG(CASE WHEN COALESCE(s.excluded, 0) = 0 THEN COALESCE(s.pin_score, 0) END) AS avg_pin,
+           AVG(CASE WHEN COALESCE(s.excluded, 0) = 0 THEN COALESCE(s.cv_score, 0) END) AS avg_cv,
+           SUM(CASE WHEN COALESCE(s.excluded, 0) = 0 AND COALESCE(st.status, 'new') = 'new' THEN 1 ELSE 0 END) AS status_new,
+           SUM(CASE WHEN COALESCE(s.excluded, 0) = 0 AND st.status = 'pinned' THEN 1 ELSE 0 END) AS status_pinned,
+           SUM(CASE WHEN COALESCE(s.excluded, 0) = 0 AND st.status = 'applied' THEN 1 ELSE 0 END) AS status_applied,
+           SUM(CASE WHEN COALESCE(s.excluded, 0) = 0 AND st.status = 'dismissed' THEN 1 ELSE 0 END) AS status_dismissed,
+           SUM(CASE WHEN COALESCE(s.excluded, 0) = 0 AND json_extract(jp.extracted_json, '$.workMode') = 'Remote' THEN 1 ELSE 0 END) AS remote_count,
+           SUM(CASE WHEN COALESCE(s.excluded, 0) = 0 AND COALESCE(json_extract(s.user_extracted_json, '$.locationTier'), json_extract(jp.extracted_json, '$.locationTier')) IN ('home', 'east-java') THEN 1 ELSE 0 END) AS east_java_count
+         FROM job_posts jp
+         LEFT JOIN user_lead_scores s ON s.job_post_id = jp.id AND s.user_id = ?
+         LEFT JOIN user_lead_state st ON st.job_post_id = jp.id AND st.user_id = ?
+         WHERE jp.dataset = ?`
+      )
+        .bind(user.id, user.id, dataset)
+        .first<{
+          total: number;
+          excluded: number;
+          active_count: number;
+          passed: number;
+          avg_pin: number | null;
+          avg_cv: number | null;
+          status_new: number;
+          status_pinned: number;
+          status_applied: number;
+          status_dismissed: number;
+          remote_count: number;
+          east_java_count: number;
+        }>(),
+      env.DB.prepare(
+        `SELECT jp.tag AS value, COUNT(*) AS count
+         FROM job_posts jp
+         LEFT JOIN user_lead_scores s ON s.job_post_id = jp.id AND s.user_id = ?
+         WHERE jp.dataset = ? AND COALESCE(s.excluded, 0) = 0 AND jp.tag IS NOT NULL AND jp.tag != ''
+         GROUP BY jp.tag
+         ORDER BY count DESC
+         LIMIT 50`
+      )
+        .bind(user.id, dataset)
+        .all<{ value: string; count: number }>(),
+      env.DB.prepare(
+        `SELECT je.value AS value, COUNT(*) AS count
+         FROM job_posts jp
+         LEFT JOIN user_lead_scores s ON s.job_post_id = jp.id AND s.user_id = ?
+         JOIN json_each(jp.source_ids_json) je
+         WHERE jp.dataset = ? AND COALESCE(s.excluded, 0) = 0 AND je.value IS NOT NULL
+         GROUP BY je.value
+         ORDER BY count DESC
+         LIMIT 50`
+      )
+        .bind(user.id, dataset)
+        .all<{ value: string; count: number }>(),
+      env.DB.prepare(
+        `SELECT je.value AS value, COUNT(*) AS count
+         FROM job_posts jp
+         LEFT JOIN user_lead_scores s ON s.job_post_id = jp.id AND s.user_id = ?
+         JOIN json_each(COALESCE(json_extract(jp.extracted_json, '$.applyMethods'), '[]')) je
+         WHERE jp.dataset = ? AND COALESCE(s.excluded, 0) = 0 AND je.value IS NOT NULL
+         GROUP BY je.value
+         ORDER BY count DESC
+         LIMIT 20`
+      )
+        .bind(user.id, dataset)
+        .all<{ value: string; count: number }>(),
+      env.DB.prepare(
+        "SELECT id FROM ingest_runs WHERE dataset = ? AND status = 'completed' ORDER BY id DESC LIMIT 1"
+      )
+        .bind(dataset)
+        .first<{ id: number }>(),
+    ]);
 
-    for (const r of rows.results ?? []) {
-      total++;
-      const isEx = (r.excluded ?? 0) === 1;
-      if (isEx) excluded++;
-      else {
-        activeCount++;
-        pinSum += r.pin_score ?? 0;
-        cvSum += r.cv_score ?? 0;
-        if ((r.passed ?? 0) === 1) passed++;
-        const st = (r.status ?? 'new') as LeadStatus;
-        if (st in byStatus) byStatus[st]++;
-        const ext = parseJson<{ workMode?: WorkMode; locationTier?: string; applyMethods?: string[] }>(
-          r.extracted_json,
-          {}
-        );
-        const uExt = parseJson<{ locationTier?: string }>(r.user_extracted_json, {});
-        if (ext.workMode === 'Remote') remoteCount++;
-        const tier = uExt.locationTier ?? ext.locationTier;
-        if (tier === 'home' || tier === 'east-java') eastJavaCount++;
-        if (r.tag) tagCounts.set(r.tag, (tagCounts.get(r.tag) ?? 0) + 1);
-        for (const sid of parseJson<string[]>(r.source_ids_json, [])) {
-          sourceCounts.set(sid, (sourceCounts.get(sid) ?? 0) + 1);
-        }
-        for (const m of ext.applyMethods ?? []) {
-          applyCounts.set(m, (applyCounts.get(m) ?? 0) + 1);
-        }
-      }
-    }
-
-    const latestRun = await env.DB.prepare(
-      "SELECT id FROM ingest_runs WHERE dataset = ? AND status = 'completed' ORDER BY id DESC LIMIT 1"
-    )
-      .bind(dataset)
-      .first<{ id: number }>();
-
-    const toFacets = (m: Map<string, number>) =>
-      Array.from(m.entries())
-        .map(([value, count]) => ({ value, count }))
-        .sort((a, b) => b.count - a.count);
+    const byStatus: Record<LeadStatus, number> = {
+      new: agg?.status_new ?? 0,
+      pinned: agg?.status_pinned ?? 0,
+      applied: agg?.status_applied ?? 0,
+      dismissed: agg?.status_dismissed ?? 0,
+    };
 
     return json({
-      total,
-      passed,
-      excluded,
+      total: agg?.total ?? 0,
+      passed: agg?.passed ?? 0,
+      excluded: agg?.excluded ?? 0,
       byStatus,
-      avgPinScore: activeCount > 0 ? Math.round(pinSum / activeCount) : 0,
-      avgCvScore: activeCount > 0 ? Math.round(cvSum / activeCount) : 0,
-      remoteCount,
-      eastJavaCount,
-      tags: toFacets(tagCounts),
-      sources: toFacets(sourceCounts),
-      applyMethods: toFacets(applyCounts),
+      avgPinScore: Math.round(agg?.avg_pin ?? 0),
+      avgCvScore: Math.round(agg?.avg_cv ?? 0),
+      remoteCount: agg?.remote_count ?? 0,
+      eastJavaCount: agg?.east_java_count ?? 0,
+      tags: tagRows.results ?? [],
+      sources: sourceRows.results ?? [],
+      applyMethods: applyRows.results ?? [],
       latestCompletedRunId: latestRun?.id ?? null,
     });
   }
@@ -1462,10 +1559,10 @@ export default {
     const url = new URL(request.url);
     if (url.pathname.startsWith('/api/')) {
       try {
-        return await handleApi(request, env, url);
+        return withSecurityHeaders(await handleApi(request, env, url));
       } catch (err) {
         console.error(JSON.stringify({ level: 'error', path: url.pathname, error: (err as Error).message }));
-        return json({ ok: false, error: 'Internal server error.' }, 500);
+        return withSecurityHeaders(json({ ok: false, error: 'Internal server error.' }, 500));
       }
     }
     return env.ASSETS.fetch(request);

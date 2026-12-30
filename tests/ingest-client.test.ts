@@ -108,6 +108,16 @@ describe('Cloud ingest push client', () => {
     );
     await assert.rejects(() =>
       pushIngestBatches('search', [makePost(1)], {
+        ingestUrl: 'http://example.workers.dev/api/ingest',
+        token: 'abc',
+        fetchImpl: async () => {
+          called = true;
+          return new Response('{}');
+        },
+      })
+    );
+    await assert.rejects(() =>
+      pushIngestBatches('search', [makePost(1)], {
         ingestUrl: 'https://example.workers.dev/api/ingest',
         token: '',
         fetchImpl: async () => {

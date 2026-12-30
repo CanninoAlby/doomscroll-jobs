@@ -1,4 +1,5 @@
-import type { DatasetKind } from '@doomscroll/shared';
+import readline from 'node:readline';
+import { validateRemoteHttpsUrl, type DatasetKind } from '@doomscroll/shared';
 import { ScraperBufferDatabase } from './buffer-db.js';
 import { ensureDirs, getAppPaths, loadConfigs, loadEnvFile } from './config.js';
 import { pushIngestBatches } from './ingest-client.js';
@@ -38,6 +39,34 @@ function exitCodeForStatus(status: ScrapeSummary['status']): number {
   if (status === 'paused_auth') return 2;
   if (status === 'paused_challenge') return 3;
   return 1;
+}
+
+function promptHiddenPassword(promptLabel: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!process.stdin.isTTY) {
+      reject(new Error('Non-interactive terminal: set NEW_USER_PASSWORD in the environment instead of passing --password.'));
+      return;
+    }
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
+    const internal = rl as readline.Interface & { _writeToOutput?: (s: string) => void; stdoutMuted?: boolean };
+    internal.stdoutMuted = true;
+    process.stdout.write(promptLabel);
+    const origWrite = internal._writeToOutput?.bind(internal);
+    internal._writeToOutput = (s: string) => {
+      if (internal.stdoutMuted) {
+        if (s.includes('\n') || s.includes('\r')) {
+          process.stdout.write('\n');
+        }
+        return;
+      }
+      origWrite?.(s);
+    };
+    rl.question('', (answer) => {
+      internal.stdoutMuted = false;
+      rl.close();
+      resolve(answer);
+    });
+  });
 }
 
 async function main(): Promise<void> {
@@ -189,10 +218,15 @@ async function main(): Promise<void> {
       const token = (process.env.CLOUD_ADMIN_TOKEN ?? '').trim();
       const email = (getFlagValue(args, '--email') ?? '').trim().toLowerCase();
       const name = (getFlagValue(args, '--name') ?? '').trim();
-      const password = getFlagValue(args, '--password') ?? process.env.NEW_USER_PASSWORD ?? '';
+      const argvPassword = getFlagValue(args, '--password');
+      if (argvPassword !== undefined) {
+        console.warn('[WARN] Passing --password on the command line exposes it in shell history and process lists. Prefer NEW_USER_PASSWORD or interactive prompt.');
+      }
+      let password = argvPassword ?? process.env.NEW_USER_PASSWORD ?? '';
 
-      if (!/^https?:\/\/\S+$/i.test(baseUrl)) {
-        console.error('Missing or invalid CLOUD_ADMIN_URL in .env (or pass --url https://...).');
+      const adminUrlCheck = validateRemoteHttpsUrl(baseUrl, { allowLocalhost: true });
+      if (!adminUrlCheck.ok) {
+        console.error(`Invalid CLOUD_ADMIN_URL: ${adminUrlCheck.error}`);
         process.exitCode = 1;
         return;
       }
@@ -201,10 +235,18 @@ async function main(): Promise<void> {
         process.exitCode = 1;
         return;
       }
-      if (!email || !password || password.length < 8) {
+      if (!email) {
         console.error(
-          'Usage: npm run cloud:create-user -- --email <email> --name "<name>" --password "<min 8 chars>"'
+          'Usage: npm run cloud:create-user -- --email <email> --name "<name>" (prompts for password, or set NEW_USER_PASSWORD)'
         );
+        process.exitCode = 1;
+        return;
+      }
+      if (!password) {
+        password = await promptHiddenPassword('New user password (min 8 chars): ');
+      }
+      if (password.length < 8) {
+        console.error('Password must be at least 8 characters.');
         process.exitCode = 1;
         return;
       }

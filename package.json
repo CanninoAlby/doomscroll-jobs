@@ -15,7 +15,7 @@
     "build:worker": "npm -w @doomscroll/worker run build",
     "build": "npm run build:shared && npm run build:scraper && npm run build:web && npm run build:worker",
     "build:tests": "tsc -p tsconfig.json",
-    "test": "npm run build:shared && npm run build:tests && node --test dist/tests/scorer.test.js dist/tests/dm.test.js dist/tests/dedupe.test.js dist/tests/accounts.test.js dist/tests/settings.test.js dist/tests/role-families.test.js dist/tests/ingest-client.test.js dist/tests/buffer-db.test.js dist/tests/worker-schema.test.js",
+    "test": "npm run build:shared && npm run build:tests && node --test dist/tests/scorer.test.js dist/tests/dm.test.js dist/tests/dedupe.test.js dist/tests/accounts.test.js dist/tests/settings.test.js dist/tests/role-families.test.js dist/tests/ingest-client.test.js dist/tests/buffer-db.test.js dist/tests/worker-schema.test.js dist/tests/security-validators.test.js",
     "typecheck:worker": "npm -w @doomscroll/worker run typecheck",
     "dev:worker": "npm -w @doomscroll/worker run dev",
     "deploy:worker": "npm run build:shared && npm run build:web && npm -w @doomscroll/worker run deploy",

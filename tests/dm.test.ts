@@ -239,5 +239,25 @@ describe('Easy Apply DM generator', () => {
       }).ok,
       false
     );
+    assert.equal(
+      validateGeneratedDraft(valid + ' Call +1 (415) 555-0199', {
+        requiredUrls: ['https://github.com/me'],
+      }).ok,
+      false
+    );
+    assert.equal(
+      validateGeneratedDraft(valid + ' Check https://untrusted.example/apply', {
+        requiredUrls: ['https://www.threads.com/@a/post/1', 'https://github.com/me', 'https://drive.google.com/cv'],
+        allowedUrls: ['https://linkedin.com/in/me'],
+      }).ok,
+      false
+    );
+    assert.equal(
+      validateGeneratedDraft(valid, {
+        requiredUrls: ['https://www.threads.com/@a/post/1', 'https://github.com/me', 'https://drive.google.com/cv'],
+        allowedUrls: ['https://linkedin.com/in/me'],
+      }).ok,
+      true
+    );
   });
 });

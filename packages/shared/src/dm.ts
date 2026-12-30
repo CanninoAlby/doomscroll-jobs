@@ -1,3 +1,4 @@
+import { extractRawHttpUrls } from './security.js';
 import type {
   DmLanguage,
   DmProfileConfig,
@@ -450,15 +451,22 @@ export function buildFactSheet(dmProfile: DmProfileConfig): string {
     .join('\n');
 }
 
+const PHONE_NUMBER_RE =
+  /(?:\+62[\s.-]?(?:\d[\s.-]?){7,14}|\b08(?:\d[\s.-]?){7,12}\b|\+\d{1,3}[\s.-]?(?:\(?\d{2,4}\)?[\s.-]?)?(?:\d[\s.-]?){6,12}\b)/;
+
+function normalizeUrlForAllowlist(raw: string): string {
+  return raw.trim().replace(/[.,);:!?'"»”’]+$/, '').replace(/\/+$/, '').toLowerCase();
+}
+
 export function validateGeneratedDraft(
   text: string,
-  checks: { requiredUrls: string[]; requiredEmail?: string }
+  checks: { requiredUrls: string[]; requiredEmail?: string; allowedUrls?: string[] }
 ): { ok: boolean; reason?: string } {
   const cleaned = text.trim();
   if (cleaned.length < 80) {
     return { ok: false, reason: 'LLM output was too short.' };
   }
-  if (/\+62[\s-]?(?:\d[\s-]?){7,14}|\b08(?:\d[\s-]?){7,12}\b/.test(cleaned)) {
+  if (PHONE_NUMBER_RE.test(cleaned)) {
     return { ok: false, reason: 'LLM output included a phone number.' };
   }
   for (const url of checks.requiredUrls) {
@@ -468,6 +476,19 @@ export function validateGeneratedDraft(
   }
   if (checks.requiredEmail && !cleaned.toLowerCase().includes(checks.requiredEmail.toLowerCase())) {
     return { ok: false, reason: `LLM omitted email: ${checks.requiredEmail}` };
+  }
+  if (checks.allowedUrls) {
+    const allowedSet = new Set(
+      [...checks.requiredUrls, ...checks.allowedUrls]
+        .filter(Boolean)
+        .map(normalizeUrlForAllowlist)
+    );
+    for (const foundUrl of extractRawHttpUrls(cleaned)) {
+      const normalized = normalizeUrlForAllowlist(foundUrl);
+      if (!allowedSet.has(normalized)) {
+        return { ok: false, reason: `LLM introduced unexpected URL: ${foundUrl}` };
+      }
+    }
   }
   return { ok: true };
 }

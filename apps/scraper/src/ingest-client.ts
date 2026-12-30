@@ -1,3 +1,4 @@
+import { validateRemoteHttpsUrl } from '@doomscroll/shared';
 import type {
   DatasetKind,
   IngestBatchRequest,
@@ -42,8 +43,9 @@ export async function pushIngestBatches(
 ): Promise<IngestAggregateResult> {
   const url = options.ingestUrl.trim();
   const token = options.token.trim();
-  if (!/^https?:\/\/\S+$/i.test(url)) {
-    throw new Error('CLOUD_INGEST_URL must be a valid http:// or https:// URL.');
+  const urlCheck = validateRemoteHttpsUrl(url, { allowLocalhost: true });
+  if (!urlCheck.ok) {
+    throw new Error(`CLOUD_INGEST_URL invalid: ${urlCheck.error}`);
   }
   if (!token) {
     throw new Error('CLOUD_INGEST_TOKEN is required to push to the cloud ingest API.');
