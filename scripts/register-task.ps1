@@ -3,13 +3,17 @@
   Registers (or removes) a Windows Task Scheduler job to run the Threads scraper routinely.
 
 .EXAMPLE
-  .\scripts\register-task.ps1 -IntervalHours 12 -At "08:00"
+  .\scripts\register-task.ps1 -IntervalHours 24 -At "08:00" -Dataset both -Headless
+  .\scripts\register-task.ps1 -IntervalHours 24 -At "08:00" -Dataset both -Push -Headless
   .\scripts\register-task.ps1 -Unregister
 #>
 param(
   [string]$TaskName = "ThreadScrapperRoutine",
-  [int]$IntervalHours = 12,
+  [int]$IntervalHours = 24,
   [string]$At = "08:00",
+  [ValidateSet("search", "accounts", "both")]
+  [string]$Dataset = "both",
+  [switch]$Push,
   [switch]$Headless,
   [switch]$Unregister
 )
@@ -38,7 +42,8 @@ if (-not (Test-Path $CliScript)) {
 
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
-$ScrapeArgs = "`"$CliScript`" scrape"
+$Subcommand = if ($Push) { "scrape:push" } else { "scrape" }
+$ScrapeArgs = "`"$CliScript`" $Subcommand --dataset $Dataset"
 if ($Headless) {
   $ScrapeArgs += " --headless"
 }
@@ -53,6 +58,7 @@ $Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoi
 Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings -Force | Out-Null
 
 Write-Host "[OK] Registered '$TaskName' every $IntervalHours hour(s) starting $At."
+Write-Host "     Command:           $Subcommand --dataset $Dataset$(if ($Headless) { ' --headless' })"
 Write-Host "     Working directory: $RepoRoot"
 Write-Host "     Log file:          $LogFile"
 Write-Host "     Run manually:      Start-ScheduledTask -TaskName '$TaskName'"
